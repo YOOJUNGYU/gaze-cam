@@ -1,0 +1,321 @@
+"""python tests/test_all.py — Windows에서 실행. 프레임워크 없음."""
+import ctypes
+import io
+import json
+import math
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TMP = Path(tempfile.mkdtemp())
+os.environ["GAZECAM_DATA"] = str(TMP)
+sys.path.insert(0, str(ROOT))
+
+import cv2
+import numpy as np
+
+from gazecam import control, gaze, outputs, settings, updater
+from gazecam.control import Controller, Latch, Sample
+from gazecam.settings import Settings
+from gazecam.tracker import Face, Tracker, measure
+
+S = Settings
+
+
+def raises(kind, fn, *a):
+    try:
+        fn(*a)
+    except kind:
+        return True
+    raise AssertionError(f"{kind.__name__} 이 나야 한다")
+
+
+def test_tracker():
+    img = cv2.imdecode(np.fromfile(ROOT / "tests/face.png", np.uint8), 1)
+    run = lambda im: [t.process(im) for t in [Tracker(ROOT / "assets/models")] for _ in range(4)][-1]
+    f, g = run(img), run(img[:, ::-1].copy())
+    assert abs(f.cx + g.cx) < 0.01 and abs(f.yaw + g.yaw) < 3
+    assert run(np.zeros((480, 640, 3), np.uint8)) is None
+    c = f.points.mean(0)
+
+    def turned(yaw=0, pitch=0):
+        # 사용자가 자기 오른쪽(영상 왼쪽)/위로 고개를 돌린 것과 같은 회전
+        a, b = math.radians(yaw), math.radians(pitch)
+        ry = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
+        rx = np.array([[1, 0, 0], [0, math.cos(b), math.sin(b)], [0, -math.sin(b), math.cos(b)]])
+        p = (f.points - c) @ (ry @ rx).T + c
+        return p, measure(p, 512, 512)
+    p, r = turned(yaw=20)
+    assert p[1, 0] < f.points[1, 0], "코가 영상 왼쪽으로 가야 한다"
+    assert abs(r.yaw - f.yaw - 20) < 3 and abs(r.gx - f.gx) < 0.02
+    p, r = turned(pitch=15)
+    assert p[1, 1] < f.points[1, 1], "코가 위로 가야 한다"
+    assert abs(r.pitch - f.pitch - 15) < 3
+    look = f.points.copy()
+    look[468:478, 0] -= 3  # 눈동자만 영상 왼쪽 = 사용자의 오른쪽
+    assert measure(look, 512, 512).gx > f.gx + 0.03
+
+
+def fake_face(u, v, yaw=0.0, rng=None):
+    """화면 (u, v)를 보는 사람: 시선 각도 = 머리 + 눈."""
+    n = rng.normal(0, 1, 6) if rng else np.zeros(6)
+    return Face((u * 20 - yaw) * 0.006 + n[0] * 0.003, v * 12 * 0.004 + n[1] * 0.003,
+                yaw + n[2] * 0.3, n[3] * 0.3, yaw * 0.002 + n[4] * 0.001, n[5] * 0.001, 0.3, None)
+
+
+def calibration(rng):
+    faces, targets = [], []
+    for v in (-0.9, 0, 0.9):
+        for u in (-0.9, 0, 0.9):
+            for _ in range(20):
+                faces.append(fake_face(u, v, rng.normal(0, 0.5), rng)); targets.append((u, v))
+    for i in range(120):
+        faces.append(fake_face(0, 0, 15 * math.sin(i / 15), rng)); targets.append((0, 0))
+    return faces, targets
+
+
+def test_gaze():
+    rng = np.random.default_rng(1)
+    faces, targets = calibration(rng)
+    m = gaze.fit(faces, targets)
+    m = gaze.GazeMap(**json.loads(json.dumps(m.to_dict())))
+    for u, v in ((0.5, 0.5), (-0.8, 0), (0, 0)):
+        got = m.apply(fake_face(u, v))
+        assert abs(got[0] - u) < 0.1 and abs(got[1] - v) < 0.15, (u, v, got)
+    assert abs(m.apply(fake_face(0, 0, yaw=12))[0]) < 0.1, "고개만 돌리면 시선은 그대로"
+    closed = fake_face(0, 0); closed.openness = 0.05
+    assert m.apply(closed) is None
+    m.recenter(fake_face(0.3, 0.1, 5))
+    assert abs(m.apply(fake_face(0.3, 0.1, 5))[0]) < 1e-6 and abs(m.yaw0 - 5) < 1e-6
+    raises(ValueError, gaze.fit, [fake_face(0, 0, 0, rng) for _ in targets], targets)
+    raises(ValueError, gaze.fit, faces[:10], targets[:10])
+    raises(ValueError, lambda: gaze.GazeMap([1], [1], [1], [1], 0, 0, 0))
+
+
+def settle(s, m, t=5.0, c=None):
+    c = c or Controller()
+    for _ in range(int(t * 120)):
+        out = c.step(1 / 120, m, s)
+    return out
+
+
+def test_modes():
+    at = lambda u, yaw=0.0, v=0.0, pitch=0.0: Sample(u, v, yaw, pitch)
+    assert settle(S(), at(0.1))[0] == 0
+    assert abs(settle(S(), at(1.0))[0] - 90) < 0.5 and abs(settle(S(), at(-1.0))[0] + 90) < 0.5
+    assert 0 < settle(S(), at(0.4))[0] < settle(S(), at(0.7))[0] / 2
+    assert settle(S(gaze_gain=2), at(0.4))[0] > 1.9 * settle(S(), at(0.4))[0]
+    assert settle(S(), at(0, yaw=20))[0] == 0, "머리 추적 끔"
+    assert abs(settle(S(head_on=True, head_gain=2), at(0, yaw=11.5))[0] - 20) < 0.5
+    assert settle(S(), at(0, v=1))[1] == 0 and settle(S(lock_vertical=False), at(0, v=1))[1] > 40
+    assert settle(S(invert=True), at(1))[0] < -89
+    assert abs(settle(S(mode="B"), at(0.9))[0] - 45) < 0.5 and settle(S(mode="B"), at(0.7))[0] == 0
+    assert abs(settle(S(mode="C"), at(1, yaw=11.5))[0] - 47) < 0.5
+
+
+def test_lost():
+    c, s = Controller(), S()
+    settle(s, Sample(1, 0, 0, 0), c=c)
+    assert settle(s, None, 0.4, c)[0] > 85, "잠깐 놓치면 유지"
+    assert abs(settle(s, None, 1.2, c)[0]) < 5, "오래 놓치면 정면"
+    c, s = Controller(), S(mode="B")
+    settle(s, Sample(1, 0, 0, 0), c=c)
+    settle(s, None, 1, c)
+    assert c.side == 0
+
+
+def follow(s, world, fov=90, delay=0.1, seconds=8, keys=False):
+    """눈이 게임 속 고정된 대상을 계속 따라가는 되먹임. 카메라 각도 기록을 돌려준다."""
+    dt, c, cam = 1 / 120, Controller(), [0.0] * int(delay * 120)
+    for _ in range(int(seconds / dt)):
+        u = max(-1.3, min(1.3, (world - cam[-int(delay * 120)]) / (fov / 2)))
+        yaw, _p = c.step(dt, Sample(u, 0, 0, 0), s)
+        cam.append(c.side * 60 if keys else yaw)
+    return cam
+
+
+def test_feedback():
+    for world in (15, 30, 45, 60, 80, 120):
+        tail = follow(S(), world)[-240:]
+        assert max(tail) - min(tail) < 1, f"A가 {world}도에서 출렁임 {min(tail):.0f}~{max(tail):.0f}"
+        assert abs(world - tail[-1]) < 45, f"{world}도 대상이 화면에 들어와야 한다"
+    for world in (36, 40, 45, 60, 80):
+        for keys in (False, True):
+            cam = follow(S(mode="B"), world, keys=keys)
+            assert cam[-1] > 40 and min(cam[-600:]) > 40, f"B가 {world}도에서 되돌아감"
+    l = Latch()
+    run = lambda u, t: [l.step(1 / 120, u) for _ in range(int(t * 120))][-1]
+    assert run(0.9, 0.1) == 0 and run(0.9, 0.2) == 1 and run(-0.5, 1) == 1
+    assert run(-0.9, 0.3) == 0 and run(-0.9, 1) == 0, "복귀 뒤 반대쪽으로 넘어가지 않음"
+    assert run(0, 0.1) == 0 and run(-0.9, 0.3) == -1
+
+
+def test_trackir():
+    assert ctypes.sizeof(outputs._Shared) == 108 and outputs._Shared.GameID.offset == 92
+    out = outputs.TrackIR(ROOT / "assets/trackir")
+    assert len(out._games) > 500 and out._games[8140][1] == bytes.fromhex("E4E8A3BB50E15182")
+    dll = ctypes.WinDLL(str(ROOT / "assets/trackir/NPClient64.dll"))
+
+    class Data(ctypes.Structure):
+        _fields_ = [("status", ctypes.c_short), ("frame", ctypes.c_short), ("cksum", ctypes.c_uint),
+                    ("roll", ctypes.c_float), ("pitch", ctypes.c_float), ("yaw", ctypes.c_float),
+                    ("rest", ctypes.c_float * 12)]
+    d = Data()
+    out.send(45, 0)
+    assert dll.NP_GetData(ctypes.byref(d)) == 0
+    assert abs(d.yaw + 16383 / 4) < 2, d.yaw
+    out.send(0, 0)
+    assert dll.NP_GetData(ctypes.byref(d)) == 0, "정면이어도 켜짐 상태"
+    ft = ctypes.WinDLL(str(ROOT / "assets/trackir/freetrackclient64.dll"))
+    out.send(-30, 0)
+    buf = (ctypes.c_ubyte * 92)()
+    assert ft.FTGetData(buf) and abs(np.frombuffer(buf, np.float32)[3] - math.radians(30)) < 1e-4
+    out._m.GameID = 8140
+    out.send(1, 0)
+    assert "Competizione" in out.status and bytes(out._m.Table)[0] == 0xE4 and out._m.GameID2 == 8140
+    out._m.GameID = 999999
+    out.send(1, 0)
+    assert "999999" in out.status and not any(out._m.Table)
+    out._m.GameID = 0
+    out.close()
+
+
+def test_registry():
+    import winreg
+    real = outputs.REG_KEYS
+    outputs.REG_KEYS = (r"Software\GazeCamTest\A", r"Software\GazeCamTest\B")
+    saved = TMP / "reg.json"
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, outputs.REG_KEYS[0]) as k:
+            winreg.SetValueEx(k, "Path", 0, winreg.REG_SZ, "C:/OpenTrack/")
+        outputs.register("C:\\G", saved)
+        outputs.register("C:\\G", saved)  # 비정상 종료 뒤 다시 실행
+        assert outputs._reg_get(outputs.REG_KEYS[1]) == "C:/G/"
+        outputs.unregister(saved)
+        assert outputs._reg_get(outputs.REG_KEYS[0]) == "C:/OpenTrack/" and outputs._reg_get(outputs.REG_KEYS[1]) is None
+        assert not saved.exists()
+    finally:
+        for k in (*outputs.REG_KEYS, r"Software\GazeCamTest"):
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, k)
+        outputs.REG_KEYS = real
+
+
+def test_other_outputs():
+    log = []
+    m = outputs.Mouse(10, lambda x, y: log.append((x, y)))
+    for a in (1, 2.5, 2.5, -4):
+        m.send(a, 0)
+    m.close()
+    assert sum(x for x, _ in log) == 0 and len(log) == 4
+    log.clear()
+    k = outputs.Keys("Q", "→", lambda n, d: log.append((n, d)))
+    for side in (0, 1, 1, -1):
+        k.send(0, 0, side)
+    k.close(); k.close()
+    assert log == [("→", True), ("→", False), ("Q", True), ("Q", False)]
+    for bad in ("8.8.8.8", "example.com", "0.0.0.0", ""):
+        raises(ValueError, outputs.Udp, bad, 4242)
+    import socket, struct
+    r = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); r.bind(("127.0.0.1", 0)); r.settimeout(2)
+    u = outputs.Udp("127.0.0.1", r.getsockname()[1]); u.send(12, 3)
+    assert struct.unpack("<6d", r.recv(99))[3:5] == (12, 3)
+    u.close(); r.close()
+
+
+def test_settings():
+    p = TMP / "s.json"
+    S(gaze_gain=3, mode="B").save(p)
+    assert settings.load(p).gaze_gain == 3 and settings.load(p).mode == "B"
+    p.write_text('{"gaze_gain": 999, "mode": "Z", "head_on": "yes", "smooth": 1, "camera": 3}')
+    s = settings.load(p)
+    assert (s.gaze_gain, s.mode, s.head_on, s.smooth, s.camera) == (1.0, "A", False, 1.0, "")
+    p.write_text("{broken")
+    assert settings.load(p) == S() and p.with_suffix(".bak").exists()
+
+
+def test_updater():
+    import hashlib
+    body = b"installer" * 1000
+    sha = hashlib.sha256(body).hexdigest()
+    base = f"https://github.com/{updater.REPO}/releases/download/v0.2.0/install.exe"
+    rel = lambda **k: {"tag_name": k.pop("tag", "v0.2.0"), "assets": [
+        {"name": "install.exe", "browser_download_url": base, "size": len(body), "digest": "sha256:" + sha} | k]}
+    up = updater.parse(rel(), "0.1.0")
+    assert up.version == "0.2.0"
+    assert updater.parse(rel(tag="v0.10.0"), "0.9.0") and not updater.parse(rel(), "0.2.0")
+    for bad in (dict(digest=None), dict(size=0), dict(tag="latest"),
+                dict(browser_download_url=base.replace("github.com", "github.com.evil.io")),
+                dict(browser_download_url="https://github.com/evil/x/releases/download/v1/install.exe")):
+        assert updater.parse(rel(**bad), "0.1.0") is None, bad
+    d = TMP / "up"
+    raises(ValueError, updater.download, up, d, lambda _: io.BytesIO(b"x" * len(body)))
+    raises(ValueError, updater.download, up, d, lambda _: io.BytesIO(body * 2))
+    assert not list(d.iterdir()) and updater.ready("0.1.0", d) is None
+    path = updater.download(up, d, lambda _: io.BytesIO(body))
+    assert path.read_bytes() == body and updater.ready("0.1.0", d, auto=True) == up
+    path.write_bytes(b"tampered")
+    assert updater.install(up, d) is False and not path.exists()
+    assert updater.ready("0.1.0", d, auto=True) is None and updater.ready("0.2.0", d) is None
+    assert updater.host_allowed("release-assets.githubusercontent.com")
+    for h in ("google.com", "play.googleapis.com", "evilgithub.com", "github.com.evil.io"):
+        assert not updater.host_allowed(h), h
+    net = [f.name for f in (ROOT / "gazecam").glob("*.py")
+           if any(w in f.read_text("utf-8") for w in ("urllib", "http.client", "requests"))]
+    assert net == ["updater.py"], net
+    updater.block_network()
+    import socket
+    raises(PermissionError, socket.getaddrinfo, "play.googleapis.com", 443)
+
+
+def test_demo():
+    """예시 화면이 설정대로 움직이고, 어떤 설정에서도 그려진다."""
+    from gazecam.demo import SCENES, Demo
+    d = Demo()
+
+    def peak(scene, **kw):
+        d.scene = ""
+        d.play(scene)
+        s, top = S(**kw), [0, 0]
+        for _ in range(int(sum(x[0] for x in SCENES[scene]) * 30)):
+            assert d.step(1 / 30, s)
+            assert d.render(s, "edge" if kw.get("mode") == "B" else "deadzone").shape == (280, 640, 3)
+            top = [max(a, abs(b)) for a, b in zip(top, d.cam)]
+        return top
+    assert peak("corner")[0] > 20 and peak("corner", gaze_gain=3)[0] > peak("corner", gaze_gain=0.5)[0] + 5
+    assert peak("head")[0] < 1 and peak("head", head_on=True)[0] > 20
+    assert peak("vertical")[1] == 0 and peak("vertical", lock_vertical=False)[1] > 5
+    assert 40 < peak("corner", mode="B")[0] < 46
+    peak("tour", max_angle=180, gaze_gain=5, smooth=0, invert=True)
+
+
+def test_avatar():
+    from gazecam.avatar import IRIS, Avatar
+
+    def iris(yaw=0.0, gx=0.0, openness=0.3):
+        a = Avatar()
+        a.step(Face(0, 0, 0, 0, 0, 0, 0.3, None), 0.03)
+        for _ in range(20):
+            a.step(Face(gx, 0, yaw, 0, 0, 0, openness, None), 0.03)
+        xs = np.nonzero((np.abs(a.render(200).astype(int) - IRIS).sum(2) < 12))[1]
+        return xs.mean() if len(xs) else None
+    mid = iris()
+    assert iris(gx=0.08) > mid + 3 and iris(gx=-0.08) < mid - 3, "거울처럼 오른쪽을 보면 오른쪽으로"
+    assert iris(yaw=20) > mid + 8 and iris(yaw=-20) < mid - 8
+    assert iris(openness=0.05) is None, "눈을 감으면 눈동자가 안 보인다"
+    a = Avatar()
+    a.step(None, 0.03)
+    a.render(150, False)
+
+
+if __name__ == "__main__":
+    failed = 0
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and name.count("_") <= 2:
+            try:
+                fn(); print("통과", name)
+            except Exception as e:
+                failed += 1
+                import traceback; traceback.print_exc(); print("실패", name, e)
+    sys.exit(failed)
