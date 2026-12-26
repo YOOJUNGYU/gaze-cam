@@ -66,6 +66,9 @@ def open_camera(index):
     if not cap.isOpened() and index == 0:
         # ponytail: 번호 순서가 다를 수 있어 첫 웹캠만 DirectShow로 다시 시도한다
         cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
-    for prop, value in ((cv2.CAP_PROP_FRAME_WIDTH, 640), (cv2.CAP_PROP_FRAME_HEIGHT, 480), (cv2.CAP_PROP_FPS, 30)):
-        cap.set(prop, value)
+    for w, h in ((1280, 720), (640, 480)):  # 눈이 크게 찍힐수록 정확하다. 720p가 느린 웹캠은 480p로 쓴다
+        for prop, value in ((cv2.CAP_PROP_FRAME_WIDTH, w), (cv2.CAP_PROP_FRAME_HEIGHT, h), (cv2.CAP_PROP_FPS, 30)):
+            cap.set(prop, value)
+        if not 0 < cap.get(cv2.CAP_PROP_FPS) < 20:
+            break
     return cap

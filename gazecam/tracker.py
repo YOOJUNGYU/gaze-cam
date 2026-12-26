@@ -1,4 +1,5 @@
 """얼굴과 눈동자 추적. MediaPipe 모델 파일을 OpenCV로 직접 실행한다(네트워크 없음)."""
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,9 +24,13 @@ class Face:
     cy: float
     openness: float  # 눈을 뜬 정도
     points: np.ndarray  # 영상 좌표의 특징점 478x3
+    eyes: tuple = ()  # 눈마다 (눈동자 가로, 세로, 위 눈꺼풀, 아래 눈꺼풀)
 
     def features(self):
-        return np.array([self.gx, self.gy, self.yaw, self.pitch, self.cx, self.cy])
+        """시선 계산에 쓰는 값 12개. 앞의 4개가 두 눈의 눈동자 위치다."""
+        half = self.openness / 2
+        a, b = self.eyes or ((self.gx, self.gy, half, -half),) * 2
+        return np.array([*a[:2], *b[:2], self.yaw, self.pitch, self.cx, self.cy, *a[2:], *b[2:]])
 
 
 def _anchors():
@@ -46,6 +51,7 @@ class Tracker:
         self._lm = load("face_landmarks_detector.tflite")
         self._anchors = _anchors()
         self._roi = None  # (중심x, 중심y, 크기, 회전각)
+        self._twice, self._cost = True, 0.015
 
     def _detect(self, img):
         h, w = img.shape[:2]
@@ -81,10 +87,20 @@ class Tracker:
 
     def process(self, img):
         roi = self._roi or self._detect(img)
-        pts = self._landmarks(img, roi) if roi else None
-        if pts is None:
-            self._roi = None
+        if roi is None:
             return None
+        # 틀을 조금씩 옮겨 두 번 읽고 평균 내면 떨림이 줄어든다. 느린 PC에서는 한 번만 읽는다.
+        x, y, size, ang = roi
+        started, found = time.perf_counter(), []
+        for k in (0.02, -0.02) if self._twice else (0,):
+            found.append(self._landmarks(img, (x + 1.5 * k * size, y + k * size, size, ang)))
+            if found[-1] is None:
+                self._roi = None
+                return None
+        self._cost += 0.05 * (time.perf_counter() - started - self._cost)
+        if self._cost > 0.028:
+            self._twice = False
+        pts = np.mean(found, 0)
         lo, hi = pts[:, :2].min(0), pts[:, :2].max(0)
         d = pts[263, :2] - pts[33, :2]
         c = (lo + hi) / 2
@@ -105,13 +121,15 @@ def measure(pts, w, h):
     # z축 부호: 얼굴이 영상 왼쪽(사용자의 오른쪽)을 보면 왼쪽 뺨이 멀어진다.
     yaw = np.degrees(np.arctan2(-x[2], x[0]))
     pitch = np.degrees(np.arctan2(-y[2], np.hypot(y[0], y[1])))
-    gx = gy = opened = 0.0
+    eyes, opened = [], 0.0
     for e in EYES:
         a, b = pts[e["outer"]], pts[e["inner"]]
         width = np.linalg.norm(a - b) + 1e-9
-        off = pts[e["iris"]].mean(0) - (a + b) / 2
-        gx -= off @ x / width / 2  # 영상 왼쪽 = 사용자의 오른쪽
-        gy -= off @ y / width / 2
+        mid = (a + b) / 2
+        off = pts[e["iris"]].mean(0) - mid
+        eyes.append((-off @ x / width, -off @ y / width,  # 영상 왼쪽 = 사용자의 오른쪽
+                     -(pts[e["top"]] - mid) @ y / width, -(pts[e["bottom"]] - mid) @ y / width))
         opened += np.linalg.norm(pts[e["top"]] - pts[e["bottom"]]) / width / 2
     c = pts[:468, :2].mean(0)
-    return Face(gx, gy, yaw, pitch, 0.5 - c[0] / w, (h / 2 - c[1]) / w, opened, pts)
+    gx, gy = np.mean(eyes, 0)[:2]
+    return Face(gx, gy, yaw, pitch, 0.5 - c[0] / w, (h / 2 - c[1]) / w, opened, pts, tuple(eyes))

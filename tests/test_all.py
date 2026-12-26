@@ -91,6 +91,13 @@ def test_gaze():
     assert abs(m.apply(fake_face(0.3, 0.1, 5))[0]) < 1e-6 and abs(m.yaw0 - 5) < 1e-6
     raises(ValueError, gaze.fit, [fake_face(0, 0, 0, rng) for _ in targets], targets)
     raises(ValueError, gaze.fit, faces[:10], targets[:10])
+    # 눈동자가 화면 끝에서 덜 움직이는 사람, 늦게 따라온 순간이 섞인 보정
+    bent = lambda u, v, r=None: fake_face(math.sin(1.1 * u) / math.sin(1.1), math.sin(1.1 * v) / math.sin(1.1), rng=r)
+    grid = [(u, v) for u in (-.9, 0, .9) for v in (-.9, 0, .9)] + [(u, v) for u in (-.45, .45) for v in (-.45, .45)]
+    faces = [bent(*(p if i > 2 else q), rng) for q, p in zip([(0, 0), *grid], grid) for i in range(24)]
+    m = gaze.fit(faces, [p for p in grid for _ in range(24)])
+    off = [np.abs(np.subtract(m.apply(bent(u, v)), (u, v))) for u in (-.7, -.2, .3, .8) for v in (-.6, .1, .7)]
+    assert np.mean(off, 0)[0] < 0.04 and np.mean(off, 0)[1] < 0.06, np.mean(off, 0)
     raises(ValueError, lambda: gaze.GazeMap([1], [1], [1], [1], 0, 0, 0))
 
 
@@ -267,6 +274,19 @@ def test_updater():
     updater.block_network()
     import socket
     raises(PermissionError, socket.getaddrinfo, "play.googleapis.com", 443)
+
+
+def test_blob():
+    """물방울이 스스로 일렁이고, 움직이면 뒤로 늘어나되 그림 밖으로 잘리지 않는다."""
+    from gazecam.marker import Blob
+    b = Blob(120)
+    still = [b.step(1 / 60, 0, 0)[..., 3].astype(int) for _ in range(40)]
+    assert np.abs(still[-1] - still[0]).max() > 20 and 40 < still[-1][60, 60] < 200, "일렁이고 반투명"
+    width = lambda a: np.ptp(np.nonzero((a > 60).any(0))[0])
+    for i in range(30):
+        fast = b.step(1 / 60, i * 40.0, 0)[..., 3].astype(int)
+        assert max(fast[0].max(), fast[-1].max(), fast[:, 0].max(), fast[:, -1].max()) < 12
+    assert width(fast) > width(still[-1]) + 10 and fast[:, :60].sum() > fast[:, 60:].sum(), "꼬리는 뒤쪽"
 
 
 def test_focus():

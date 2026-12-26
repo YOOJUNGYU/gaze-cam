@@ -3,7 +3,7 @@ import ctypes
 import os
 from ctypes import wintypes
 
-# 실행 파일 이름(소문자) -> 화면에 보일 이름. 모두 '자동(TrackIR)'으로 시작하고, 사용자가 바꾼 방식은 게임별로 기억한다.
+# 실행 파일 이름(소문자) -> 화면에 보일 이름. 사용자가 바꾼 연동 방식은 게임별로 기억한다.
 KNOWN = {
     "ac2-win64-shipping.exe": "아세토 코르사 컴페티치오네",
     "assettocorsaevo.exe": "아세토 코르사 에보",
@@ -17,6 +17,8 @@ KNOWN = {
     "ams2avx.exe": "Automobilista 2",
     "pcars2avx.exe": "Project CARS 2",
 }
+# 처음 쓰는 방식. 없으면 '자동(TrackIR)'. 에보는 0.9.1에 TrackIR이 들어갔지만 공개된 게임 키가 없어 마우스로 돌린다.
+FIRST = {"assettocorsaevo.exe": "mouse"}
 # 게임으로 추가할 수 없는 Windows 자체 프로그램
 SYSTEM = {"explorer.exe", "applicationframehost.exe", "systemsettings.exe", "textinputhost.exe", "shellexperiencehost.exe",
           "searchhost.exe", "startmenuexperiencehost.exe", "lockapp.exe", "taskmgr.exe", "gazecam.exe"}

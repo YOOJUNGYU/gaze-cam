@@ -60,9 +60,10 @@ class Hotkeys(threading.Thread):
 
 
 class Calibration:
-    """점 9개를 따라 본 뒤 가운데 점을 보며 고개를 돌린다."""
-    POINTS = [(0, 0), (-0.9, 0), (0.9, 0), (0, 0.9), (0, -0.9), (-0.9, 0.9), (0.9, 0.9), (0.9, -0.9), (-0.9, -0.9)]
-    SETTLE, HOLD, HEAD = 0.8, 0.9, 8.0
+    """점 13개를 따라 본 뒤 가운데 점을 보며 고개를 돌린다."""
+    POINTS = [(0, 0), (-0.9, 0), (0.9, 0), (0, 0.9), (0, -0.9), (-0.9, 0.9), (0.9, 0.9), (0.9, -0.9), (-0.9, -0.9),
+              (-0.45, 0.45), (0.45, 0.45), (0.45, -0.45), (-0.45, -0.45)]
+    SETTLE, HOLD, HEAD = 0.8, 0.8, 8.0
 
     def __init__(self, app):
         self.app, self.e = app, app.engine
@@ -78,7 +79,7 @@ class Calibration:
         self.step, self.started, self.data, self.done = -1, 0.0, [], False
         w.update()
         self.sw, self.sh = w.winfo_width(), w.winfo_height()
-        self.text("평소 게임할 때처럼 앉아 주세요.\n\n점이 나타나면 고개는 두고 눈으로만 따라가세요. 약 25초 걸립니다.\n\n"
+        self.text("평소 게임할 때처럼 앉아 주세요.\n\n점이 나타나면 고개는 두고 눈으로만 따라가세요. 약 30초 걸립니다.\n\n"
                   "스페이스 키: 시작      Esc: 취소", self.sh / 2)
 
     def text(self, s, y):
@@ -153,14 +154,15 @@ MODE_CARDS = {
     "C": ("\ue77b", "머리 위주", "고개로 돌리고 시선은 조금만 더합니다. 가장 안정적입니다."),
 }
 OUTPUT_HELP = {
-    "trackir": "헤드 트래킹(TrackIR)을 지원하는 게임에 씁니다. 유로트럭 2, 아세토 코르사 컴페티치오네와 에보 등입니다.\n"
+    "trackir": "헤드 트래킹(TrackIR)을 지원하는 게임에 씁니다. 유로트럭 2, 아세토 코르사 컴페티치오네 등입니다.\n"
                "GazeCam을 켠 뒤 게임을 켜고, 게임 설정에 TrackIR 항목이 있으면 켭니다. 컴페티치오네는 1번 조종석 시점에서만 됩니다.\n"
                "연결되면 위의 '추적 중' 아래에 게임 이름이나 번호가 나옵니다.",
-    "mouse": "헤드 트래킹은 없지만 마우스로 둘러볼 수 있는 게임에 씁니다.\n게임 창이 앞에 있을 때만 마우스를 움직입니다. "
+    "mouse": "헤드 트래킹은 없지만 마우스로 둘러볼 수 있는 게임에 씁니다. 아세토 코르사 에보도 이 방식입니다.\n게임 창이 앞에 있을 때만 마우스를 움직입니다. "
              "게임에서 단추를 누른 채 둘러본다면 '함께 누를 단추'를 고르세요.",
     "keys": "'왼쪽 보기', '오른쪽 보기' 키만 있는 게임에 씁니다. 화면 끝을 보면 키를 누르고, 반대쪽 끝을 보면 뗍니다.\n"
             "아래 키를 게임의 키 설정과 똑같이 맞추세요.",
-    "udp": "OpenTrack 신호를 받는 프로그램이나 게임 모드에 씁니다.\n주소와 포트를 받는 쪽과 똑같이 맞추세요. 이 PC라면 127.0.0.1입니다.",
+    "udp": "OpenTrack 신호를 받는 게임 모드에 씁니다. GazeCam이 직접 보내므로 OpenTrack 프로그램은 필요 없습니다.\n"
+           "주소와 포트를 받는 쪽과 똑같이 맞추세요. 같은 PC라면 127.0.0.1과 4242 그대로 두면 됩니다.",
 }
 MODE_TEXT = {"A": "corner", "B": "corner", "C": "head"}
 
@@ -190,7 +192,7 @@ class App:
         outputs.register(ASSETS / "trackir")
         self.engine = Engine(self.s, ASSETS, log_error)
         self.game, self.saved = None, None  # 실행 중인 게임 (번호, 실행 파일 이름)
-        self.dot = GazeDot(root, px(84))
+        self.dot = GazeDot(root, px(150))
         self.build()
         self.bind_hotkeys()
         self.tray = Tray(ASSETS / "icon.ico", self.tray_menu, self.events.append)
@@ -587,7 +589,7 @@ class App:
             if not self.game:
                 return
             self.engine.game_pid = self.game[0]
-            for k, v in (self.s.games.get(self.game[1]) or {"output": "trackir"}).items():
+            for k, v in (self.s.games.get(self.game[1]) or {"output": games.FIRST.get(self.game[1], "trackir")}).items():
                 if k in settings.PER_GAME:
                     settings.assign(self.s, k, v)
             if self.engine.tracking:
@@ -605,7 +607,7 @@ class App:
         self.save()
 
     def first_run(self):
-        if messagebox.askokcancel("GazeCam", "처음 한 번, 눈의 움직임을 맞추는 시선 보정이 필요합니다.\n지금 할까요? (약 25초)"):
+        if messagebox.askokcancel("GazeCam", "처음 한 번, 눈의 움직임을 맞추는 시선 보정이 필요합니다.\n지금 할까요? (약 30초)"):
             self.calibrate()
 
     def calibrate(self):
@@ -624,7 +626,9 @@ class App:
             self.engine.output_error = ""
             self.s.calibration = result.to_dict()
             self.save()
-            messagebox.showinfo("GazeCam", "보정을 마쳤습니다.\n'지금 보는 곳을 화면에 표시'를 켜면 잘 맞는지 볼 수 있습니다.")
+            messagebox.showinfo("GazeCam", f"보정을 마쳤습니다. 예상 오차는 화면 폭의 약 {max(result.error * 50, 1):.0f}%입니다.\n" +
+                                ("오차가 큽니다. 얼굴 앞쪽을 밝게 하고 다시 보정하면 좋아집니다." if result.error > 0.16 else
+                                 "'보는 곳을 화면에 표시'를 켜면 잘 맞는지 볼 수 있습니다."))
         elif error:
             messagebox.showwarning("GazeCam", error)
 
@@ -723,7 +727,7 @@ class App:
         if e.error:
             state, color, text = "웹캠 확인 필요", RED, "" if frame is None else "카메라가 얼굴을 볼 수 있어야 합니다."
         elif e.map is None:
-            state, color, text = "시선 보정이 필요합니다", AMBER, "[시선 보정]을 누르고 화면의 점을 따라 보세요. 약 25초 걸립니다."
+            state, color, text = "시선 보정이 필요합니다", AMBER, "[시선 보정]을 누르고 화면의 점을 따라 보세요. 약 30초 걸립니다."
         elif on:
             state, color, text = "추적 중", GREEN, e.output.status if e.output else ""
         else:

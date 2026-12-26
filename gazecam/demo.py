@@ -8,13 +8,11 @@ import cv2
 import numpy as np
 
 from .control import EDGE, Controller, Sample
-from .marker import orb, paste
+from .marker import Blob, paste
 
 W, H, DEG = 640, 280, 640 / 90  # 화면 너비가 시야 90도
 YAW, PITCH = 135, 50  # 풍경이 그려진 범위(도)
 MIRROR = 58
-ORB = orb(62)
-TAIL = [orb(20 + 5 * i, 0.12 + 0.07 * i) for i in range(6)]
 
 # (초, 보는 곳 가로, 세로, 머리 각도, 설명)
 FRONT = (1.8, 0, 0, 0, "정면을 봅니다. 카메라는 가만히 있습니다.")
@@ -129,17 +127,18 @@ class Demo:
             self.c.reset()
             self.eye = [0.0, 0.0]  # 화면 위 시선
             self.head = 0.0
-            self.trail = []
+            self.blob, self.dt = Blob(96), 0.0
             self.cam = (0.0, 0.0)
 
     def step(self, dt, s, sample=None):
         """한 장면을 진행하고 설명 글을 돌려준다. live면 sample(내 시선)을 쓴다."""
+        self.dt += dt
         if self.live:
             self.cam = self.c.step(dt, sample, s)
             if sample is None:
                 return "얼굴을 비추고 시선 보정을 마치면 여기서 내 시선으로 시험할 수 있습니다."
             self.eye, self.head = [sample.u, sample.v], sample.yaw
-            return "내 시선으로 움직이는 중입니다. 빛이 지금 보는 곳입니다."
+            return "내 시선으로 움직이는 중입니다. 물방울이 지금 보는 곳입니다."
         steps = SCENES[self.scene]
         self.t += dt
         if self.t > steps[self.i][0]:
@@ -169,11 +168,9 @@ class Demo:
                 x = int(W / 2 * (1 + side * (b if zone == "deadzone" else a)))
                 cv2.line(img, (x, 0), (x, H), (101, 178, 245), 2, cv2.LINE_AA)
         x, y = W / 2 * (1 + self.eye[0]), H / 2 * (1 - self.eye[1])
-        self.trail = [*self.trail[-5:], (min(max(x, 14), W - 14), min(max(y, 14), H - 14))]
-        for i, (x, y) in enumerate(self.trail):  # 지나온 자리에 옅은 잔상
-            last = i == len(self.trail) - 1
-            if last or math.dist((x, y), self.trail[-1]) > 8:
-                paste(img, ORB if last else TAIL[i], x, y)
+        x, y = min(max(x, 14), W - 14), min(max(y, 14), H - 14)
+        paste(img, self.blob.step(self.dt, x, y), x, y)
+        self.dt = 0.0
         if self.scene == "head" and not self.live:
             self._head(img)
         return img

@@ -9,6 +9,7 @@ import os
 import socket
 import struct
 import subprocess
+import time
 import winreg
 from ctypes import wintypes
 from pathlib import Path
@@ -90,7 +91,7 @@ class TrackIR:
         self._m.GameID2 = 0
         self._m.Table[:] = bytes(8)
         self._id = 0
-        self.status = "게임 연결 대기 중"
+        self.status, self._since = "게임 연결 대기 중", time.monotonic()
         dummy = Path(asset_dir) / "TrackIR.exe"
         self._dummy = subprocess.Popen([str(dummy), str(os.getpid())]) if dummy.exists() else None
 
@@ -108,6 +109,8 @@ class TrackIR:
             self._id = gid
             self.status = f"연결됨: {name}"
         else:
+            if not gid and time.monotonic() - self._since > 40:
+                self.status = "게임이 연결하지 않았습니다. 켜 두었는데 안 움직이면 연동 방식을 '마우스 시점'으로 바꾸세요."
             m.DataID = (m.DataID + 1) & 0x1FFFFFFF
 
     def close(self):
