@@ -1,4 +1,4 @@
-﻿# Windows에서 설치 파일을 만든다: release\install.exe
+﻿# Windows에서 설치 파일을 만든다: release\GazeCam-Setup.exe
 # 준비물: Python 3.14, Inno Setup 6. 느린 네트워크 경로(WSL)를 피하려고 로컬에 복사해서 빌드한다.
 $ErrorActionPreference = 'Stop'
 $base = "$env:LOCALAPPDATA\gazecam-build"
@@ -38,5 +38,5 @@ $iscc = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(
 & $iscc /Q "/DAppVersion=$version" installer.iss
 if ($LASTEXITCODE) { throw 'Inno Setup 실패' }
 New-Item -ItemType Directory -Force "$PSScriptRoot\release" | Out-Null
-Copy-Item release\install.exe "$PSScriptRoot\release\install.exe" -Force
-"{0} {1:N1}MB (설치 후 {2:N0}MB)" -f $version, ((Get-Item release\install.exe).Length / 1MB), ((Get-ChildItem dist -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+Copy-Item release\GazeCam-Setup.exe "$PSScriptRoot\release\GazeCam-Setup.exe" -Force
+"{0} {1:N1}MB (설치 후 {2:N0}MB)" -f $version, ((Get-Item release\GazeCam-Setup.exe).Length / 1MB), ((Get-ChildItem dist -Recurse | Measure-Object Length -Sum).Sum / 1MB)

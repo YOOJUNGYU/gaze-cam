@@ -239,15 +239,15 @@ def test_updater():
     import hashlib
     body = b"installer" * 1000
     sha = hashlib.sha256(body).hexdigest()
-    base = f"https://github.com/{updater.REPO}/releases/download/v0.2.0/install.exe"
+    base = f"https://github.com/{updater.REPO}/releases/download/v0.2.0/GazeCam-Setup.exe"
     rel = lambda **k: {"tag_name": k.pop("tag", "v0.2.0"), "assets": [
-        {"name": "install.exe", "browser_download_url": base, "size": len(body), "digest": "sha256:" + sha} | k]}
+        {"name": "GazeCam-Setup.exe", "browser_download_url": base, "size": len(body), "digest": "sha256:" + sha} | k]}
     up = updater.parse(rel(), "0.1.0")
     assert up.version == "0.2.0"
     assert updater.parse(rel(tag="v0.10.0"), "0.9.0") and not updater.parse(rel(), "0.2.0")
     for bad in (dict(digest=None), dict(size=0), dict(tag="latest"),
                 dict(browser_download_url=base.replace("github.com", "github.com.evil.io")),
-                dict(browser_download_url="https://github.com/evil/x/releases/download/v1/install.exe")):
+                dict(browser_download_url="https://github.com/evil/x/releases/download/v1/GazeCam-Setup.exe")):
         assert updater.parse(rel(**bad), "0.1.0") is None, bad
     d = TMP / "up"
     raises(ValueError, updater.download, up, d, lambda _: io.BytesIO(b"x" * len(body)))

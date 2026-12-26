@@ -7,12 +7,15 @@
 
 ## 설치
 
-1. **[install.exe 내려받기](https://github.com/YOOJUNGYU/gaze-cam/releases/latest/download/install.exe)** 후 실행합니다. Windows 10/11 64비트용이고 관리자 권한은 필요 없습니다.
+1. **[GazeCam-Setup.exe 내려받기](https://github.com/YOOJUNGYU/gaze-cam/releases/latest/download/GazeCam-Setup.exe)** 후 실행합니다. Windows 10/11 64비트용이고 관리자 권한은 필요 없습니다.
 2. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다. 유료 코드 서명이 없어서 나오는 경고입니다.
 3. 처음 켜면 시선 보정을 합니다. 화면의 점을 눈으로 따라가면 되고 약 25초 걸립니다.
-4. 게임을 켜고 **F9**로 추적을 시작합니다. 카메라가 치우치면 정면을 보며 **F10**을 누릅니다.
+4. **F9**로 추적을 시작하고 게임을 켭니다. 카메라가 치우치면 정면을 보며 **F10**을 누릅니다.
 
 오른쪽 위 아바타는 고개, 눈동자, 눈 깜빡임을 실시간으로 따라 합니다. 추적이 잘 되는지 바로 확인할 수 있습니다.
+
+창을 닫아도 작업 표시줄 오른쪽의 숨겨진 아이콘(∧)에 남아 계속 동작합니다. 아이콘을 누르면 창이 열리고, 우클릭 → **종료**로 끝냅니다.
+창을 닫고 추적도 끄면 웹캠은 꺼집니다.
 
 노트북 내장 웹캠과 USB 웹캠을 모두 쓸 수 있습니다. 새 버전은 자동으로 받아 다음에 켤 때 설치합니다.
 
@@ -20,13 +23,17 @@
 
 | 방식 | 쓰는 곳 |
 |---|---|
-| 자동 (TrackIR/FreeTrack) | 헤드 트래킹을 지원하는 게임. GazeCam을 먼저 켜고, 게임 설정에서 TrackIR을 켭니다 |
+| 자동 (TrackIR/FreeTrack) | 헤드 트래킹을 지원하는 게임. GazeCam을 먼저 켜고, 게임 설정에 TrackIR 항목이 있으면 켭니다 |
 | 마우스 시점 | 마우스로 둘러볼 수 있는 게임 |
 | 좌우 보기 키 | 보기 키만 있는 게임 |
 | OpenTrack UDP | OpenTrack 신호를 받는 프로그램이나 게임 모드 |
 
 게임패드 스틱으로만 둘러볼 수 있는 게임과, 안티치트가 막는 게임에서는 쓸 수 없습니다.
-유로트럭 2에서 반응이 없으면 `문서\Euro Truck Simulator 2\config.cfg`에서 TrackIR 항목이 꺼져 있는지 확인하세요.
+
+추가로 설치할 것은 없습니다. 연결되면 GazeCam의 '추적 중' 아래에 게임 이름이나 번호가 나옵니다.
+
+- **유로트럭 2 / 아메리칸 트럭:** 반응이 없으면 게임을 끄고 `문서\Euro Truck Simulator 2\config.cfg`(아메리칸 트럭은 `문서\American Truck Simulator\config.cfg`)에서 `uset g_trackir "1"`인지 확인합니다.
+- **아세토 코르사 에보:** TrackIR 지원이 0.9.1에 추가됐으므로 게임을 최신으로 업데이트합니다. GazeCam으로는 아직 확인하지 못했습니다.
 
 ## 잘 안 될 때
 
@@ -41,6 +48,6 @@
 
 ## 개발
 
-Windows에 Python 3.14와 Inno Setup 6이 필요합니다. `build.ps1`이 `release\install.exe`를 만들고, `python tests\test_all.py`가 시험을 돌립니다. 새 버전은 `gazecam/__init__.py`의 번호를 올린 뒤 WSL에서 `./release.sh`로 올립니다.
+Windows에 Python 3.14와 Inno Setup 6이 필요합니다. `build.ps1`이 `release\GazeCam-Setup.exe`를 만들고, `python tests\test_all.py`가 시험을 돌립니다. 새 버전은 `gazecam/__init__.py`의 번호를 올린 뒤 WSL에서 `./release.sh`로 올립니다.
 
 포함된 다른 저작물은 [licenses/NOTICE.txt](licenses/NOTICE.txt)에 있습니다.

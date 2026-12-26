@@ -15,7 +15,7 @@ from .settings import DATA
 REPO = "YOOJUNGYU/gaze-cam"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 DOWNLOAD = f"/{REPO}/releases/download/"
-ASSET = "install.exe"
+ASSET = "GazeCam-Setup.exe"
 MAX_BYTES = 500 * 1024 * 1024
 
 

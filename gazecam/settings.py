@@ -44,6 +44,7 @@ class Settings:
     hotkey_toggle: str = "F9"
     hotkey_center: str = "F10"
     auto_update: bool = True
+    tray_told: bool = False  # 숨겨진 아이콘 안내를 한 번 보여 줬는지
     calibration: dict | None = None
 
     def save(self, path=None):

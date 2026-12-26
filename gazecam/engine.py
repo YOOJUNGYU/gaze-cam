@@ -22,6 +22,7 @@ class Engine:
         self.fps = 0.0
         self.angle = 0.0
         self.error = "웹캠을 켜는 중…"
+        self.paused = False  # 켜면 웹캠을 놓아 준다
         self.output_error = ""
         self.output = None
         self.collect = None  # 보정 중이면 [(Face, 목표)] 목록
@@ -37,6 +38,10 @@ class Engine:
     def _camera_loop(self):
         tracker = Tracker(self.assets / "models")
         while not self._stop.is_set():
+            if self.paused:
+                self.error = "웹캠을 켜는 중…"
+                self._stop.wait(0.1)
+                continue
             wanted, found = self.s.camera, cameras.names()
             if not found or (wanted and wanted not in found):
                 # USB를 다시 꽂으면 이어서 쓴다
@@ -50,12 +55,12 @@ class Engine:
                 cap.release()
                 self.face = self.frame = self.uv = self.sample = None
                 self.fps = 0.0
-            self._stop.wait(1.0)
+            self._stop.wait(0.1 if self.paused else 1.0)
 
     def _read(self, cap, wanted, tracker):
         gaze_filter, head_filter, last, misses = OneEuro(), OneEuro(1.0, 0.05), time.perf_counter(), 0
         period = 1 / 30
-        while not self._stop.is_set() and self.s.camera == wanted:
+        while not self._stop.is_set() and self.s.camera == wanted and not self.paused:
             ok, img = cap.read()
             if not ok:
                 misses += 1

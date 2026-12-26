@@ -18,6 +18,7 @@ from .avatar import Avatar
 from .demo import H as DH, W as DW, Demo
 from .engine import Engine
 from .marker import GazeDot
+from .tray import Tray, show_running
 from .widgets import (AMBER, CARD, DEEP, EDGE, GREEN, INK, LAMP, ON_LAMP, PAPER, RAISED, RED, SOFT, Base, Button, Cards,
                       Slider, Toggle, font, icon_font, px)
 
@@ -147,8 +148,9 @@ MODE_CARDS = {
     "C": ("\ue77b", "머리 위주", "고개로 돌리고 시선은 조금만 더합니다. 가장 안정적입니다."),
 }
 OUTPUT_HELP = {
-    "trackir": "헤드 트래킹(TrackIR)을 지원하는 게임에 씁니다. 아세토 코르사, 유로트럭, iRacing 등이 여기에 해당합니다.\n"
-               "1. GazeCam을 먼저 켭니다.   2. 게임을 켜고 설정에서 TrackIR이나 헤드 트래킹을 켭니다.   3. 추적을 시작합니다.",
+    "trackir": "헤드 트래킹(TrackIR)을 지원하는 게임에 씁니다. 유로트럭 2, 아세토 코르사 에보(0.9.1부터) 등입니다.\n"
+               "1. 추적을 시작합니다.   2. 그다음 게임을 켭니다.   3. 게임 설정에 TrackIR 항목이 있으면 켭니다.\n"
+               "연결되면 위의 '추적 중' 아래에 게임 이름이나 번호가 나옵니다.",
     "mouse": "헤드 트래킹은 없지만 마우스로 둘러볼 수 있는 게임에 씁니다.\n추적하는 동안 마우스가 함께 움직이므로 게임 안에서만 켜세요.",
     "keys": "'왼쪽 보기', '오른쪽 보기' 키만 있는 게임에 씁니다. 화면 끝을 보면 키를 누르고, 반대쪽 끝을 보면 뗍니다.\n"
             "아래 키를 게임의 키 설정과 똑같이 맞추세요.",
@@ -181,7 +183,10 @@ class App:
         self.dot = GazeDot(root, px(84))
         self.build()
         self.bind_hotkeys()
-        root.protocol("WM_DELETE_WINDOW", self.close)
+        self.tray = Tray(ASSETS / "icon.ico", self.tray_menu, self.events.append)
+        self.actions = {0: self.toggle, 1: self.recenter, "toggle": self.toggle, "open": self.open_window, "quit": self.quit}
+        self.closed = False
+        root.protocol("WM_DELETE_WINDOW", self.hide)
         root.report_callback_exception = lambda *a: log_error(*a)
         threading.Thread(target=self.update_loop, daemon=True).start()
         if self.s.calibration is None:
@@ -561,7 +566,7 @@ class App:
     def install_update(self):
         self.engine.stop()
         if updater.install(self.update_info):
-            self.close()
+            self.quit()
         else:
             self.update_info, self.update_text = None, "받은 파일이 손상되어 지웠습니다. 다음에 다시 받습니다."
 
@@ -569,7 +574,13 @@ class App:
     def refresh(self):
         e = self.engine
         while self.events:
-            self.toggle() if self.events.pop(0) == 0 else self.recenter()
+            self.actions[self.events.pop(0)]()
+            if self.closed:
+                return
+        hidden = self.root.state() == "withdrawn"
+        # 창도 없고 추적도 안 하면 웹캠을 끈다
+        e.paused = hidden and not e.tracking and not self.s.show_gaze and not self.calibrating
+        self.tray.tip("GazeCam - 추적 중" if e.tracking else "GazeCam")
         self.dot.update(e.uv if self.s.show_gaze and not self.calibrating else None)
         self.tick = getattr(self, "tick", 0) + 1
         # 게임 중에는 창을 거의 그리지 않아 성능을 아낀다
@@ -628,7 +639,28 @@ class App:
                                           w=170, h=32, icon="\ue896", primary=True, size=12)
                 self.foot.button.pack(side="left", padx=px(10))
 
-    def close(self):
+    def tray_menu(self):
+        return [("open", "GazeCam 열기"),
+                ("toggle", f"{'추적 중지' if self.engine.tracking else '추적 시작'}\t{self.s.hotkey_toggle}"),
+                ("quit", "종료")]
+
+    def open_window(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+
+    def hide(self):
+        """닫기 단추. 앱은 숨겨진 아이콘에 남는다."""
+        if not self.tray.ok:  # 아이콘이 없으면 다시 열 방법이 없으므로 최소화만 한다
+            return self.root.iconify()
+        self.root.withdraw()
+        if not self.s.tray_told:
+            self.tray.notify("GazeCam이 계속 켜져 있습니다", "끝내려면 이 아이콘을 우클릭하고 [종료]를 누르세요.")
+            self.change("tray_told", True)
+
+    def quit(self):
+        self.closed = True
+        self.tray.close()
         self.engine.close()
         self.hotkeys.close()
         outputs.unregister()
@@ -670,7 +702,8 @@ def main():
         return
     ctypes.WinDLL("kernel32", use_last_error=True).CreateMutexW(None, False, "GazeCam-single")
     if ctypes.get_last_error() == 183:
-        user32.MessageBoxW(None, "GazeCam이 이미 실행 중입니다.", "GazeCam", 0x40)
+        if not show_running():
+            user32.MessageBoxW(None, "GazeCam이 이미 실행 중입니다.", "GazeCam", 0x40)
         return
     if getattr(sys, "frozen", False) and settings.load().auto_update:
         up = updater.ready(__version__, auto=True)
