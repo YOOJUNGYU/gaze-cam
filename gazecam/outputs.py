@@ -112,8 +112,7 @@ class TrackIR:
 
     def close(self):
         if self._dummy:
-            self._dummy.kill()
-            self._dummy.wait()
+            self._dummy.kill()  # 끝나기를 기다리지 않는다. 화면이 함께 멈출 수 있다
         self._m.Yaw = self._m.Pitch = self._m.Roll = 0.0
         self._m = None
         try:
@@ -148,6 +147,11 @@ def send_mouse(dx, dy):
     _send(_INPUT(0, _INPUT._U(mi=_MOUSE(dx, dy, 0, 0x0001, 0, 0))))
 
 
+def send_button(name, down):
+    flag = {"right": 0x0008, "middle": 0x0020}[name]
+    _send(_INPUT(0, _INPUT._U(mi=_MOUSE(0, 0, 0, flag if down else flag * 2, 0, 0))))
+
+
 # 이름 -> (스캔 코드, 확장 키). 레이싱 게임은 스캔 코드로 키를 읽는다.
 KEYS = {f"Num{n}": (c, False) for n, c in zip("7894561230", (71, 72, 73, 75, 76, 77, 79, 80, 81, 82))}
 KEYS |= {c: (i, False) for row, start in (("1234567890", 2), ("QWERTYUIOP", 16), ("ASDFGHJKL", 30), ("ZXCVBNM", 44))
@@ -163,28 +167,45 @@ def send_key(name, down):
 class Mouse:
     status = "마우스로 보내는 중"
 
-    def __init__(self, ratio, move=send_mouse):
-        self.ratio, self._move = ratio, move
+    def __init__(self, ratio, move=send_mouse, button="", press=send_button, focused=lambda: True):
+        self.ratio, self._move, self.button, self._press, self._focused = ratio, move, button, press, focused
         self._x = self._y = 0
+        self._down = False
+
+    def _hold(self, down):
+        if self.button and down != self._down:
+            self._press(self.button, down)
+            self._down = down
 
     def send(self, yaw, pitch, side=0):
+        if not self._focused():  # 게임 밖에서는 마우스를 건드리지 않는다
+            self.status = "게임 창을 기다리는 중"
+            return self._hold(False)
+        self.status = "마우스로 보내는 중"
         x, y = round(yaw * self.ratio), round(-pitch * self.ratio)
         if (x, y) != (self._x, self._y):
+            self._hold(True)
             self._move(x - self._x, y - self._y)
             self._x, self._y = x, y
+        if x == y == 0:
+            self._hold(False)
 
     def close(self):
         self.send(0, 0)
+        self._hold(False)
 
 
 class Keys:
     status = "보기 키로 보내는 중"
 
-    def __init__(self, left, right, press=send_key):
+    def __init__(self, left, right, press=send_key, focused=lambda: True):
+        self._focused = focused
         self._names = {-1: left if left in KEYS else "Num4", 1: right if right in KEYS else "Num6"}
         self._press, self._side = press, 0
 
     def send(self, yaw, pitch, side=0):
+        if not self._focused():
+            side = 0
         if side == self._side:
             return
         if self._side:
@@ -223,11 +244,11 @@ class Udp:
         self._sock.close()
 
 
-def create(s, asset_dir):
+def create(s, asset_dir, focused=lambda: True):
     if s.output == "mouse":
-        return Mouse(s.mouse_ratio)
+        return Mouse(s.mouse_ratio, button=s.mouse_button, focused=focused)
     if s.output == "keys":
-        return Keys(s.key_left, s.key_right)
+        return Keys(s.key_left, s.key_right, focused=focused)
     if s.output == "udp":
         return Udp(s.udp_host, s.udp_port)
     return TrackIR(asset_dir)

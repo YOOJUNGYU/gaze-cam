@@ -1,3 +1,4 @@
-from gazecam.app import main
+from gazecam.guard import main
 
-main()
+if __name__ == "__main__":
+    main()

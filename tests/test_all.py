@@ -269,6 +269,69 @@ def test_updater():
     raises(PermissionError, socket.getaddrinfo, "play.googleapis.com", 443)
 
 
+def test_focus():
+    """마우스와 키는 게임 창이 앞에 있을 때만 보내고, 벗어나면 누르던 것을 뗀다."""
+    log, on = [], [True]
+    m = outputs.Mouse(1, lambda x, y: log.append((x, y)), "right", lambda n, d: log.append(d), lambda: on[0])
+    m.send(5, 0)
+    on[0] = False
+    m.send(50, 0); m.close()
+    assert log == [True, (5, 0), False], log
+    log.clear(); on[0] = True
+    k = outputs.Keys("Q", "E", lambda n, d: log.append((n, d)), lambda: on[0])
+    k.send(0, 0, 1); on[0] = False; k.send(0, 0, 1)
+    assert log == [("E", True), ("E", False)]
+
+
+def test_games():
+    from gazecam import games
+    run = games.processes()
+    assert run[os.getpid()].startswith("python") and games.find(run, {"없는게임.exe"}) is None
+    assert games.find({7: "ac2-win64-shipping.exe"}, games.KNOWN) == (7, "ac2-win64-shipping.exe")
+    p = TMP / "g.json"
+    s = S(games={"x.exe": {"output": "mouse"}}); s.save(p)
+    assert settings.load(p).games == s.games
+    p.write_text('{"games": {"x.exe": 3}, "mouse_button": "left"}')
+    assert settings.load(p) == S()
+    settings.assign(s, "output", "없음"); settings.assign(s, "mouse_ratio", 1e9)
+    assert (s.output, s.mouse_ratio) == ("trackir", 10.0)
+
+
+def test_keep():
+    """추적 스레드는 오류가 나도 다시 돈다."""
+    import threading
+    from gazecam.engine import Engine
+    e, runs, logged = Engine.__new__(Engine), [], []
+    e._stop, e.log = threading.Event(), lambda *a: logged.append(a[0])
+    e._stop.wait = lambda t: None
+
+    def loop():
+        runs.append(1)
+        if len(runs) == 3:
+            e._stop.set()
+        else:
+            raise RuntimeError
+    e._keep(loop)
+    assert len(runs) == 3 and logged == [RuntimeError] * 2
+
+
+def test_guard():
+    from gazecam import guard
+    log = TMP / "runs.txt"
+
+    def run(body):
+        log.write_text("")
+        code = f"import sys,os,faulthandler,time; open({str(log)!r},'a').write('x' + ' '.join(sys.argv[1:]))\n" + body
+        return guard.supervise([sys.executable, "-c", code], pause=0), log.read_text().count("x")
+    assert run("sys.exit(0)") == (True, 1)
+    assert run("os._exit(1)") == (True, 1), "작업 관리자로 끝낸 앱은 다시 켜지 않는다"
+    assert run("os._exit(0 if '--recovered' in sys.argv else 3)") == (True, 2)
+    assert run("os._exit(3)") == (False, 3)
+    hang = f"f=open({str(guard.HANG_LOG)!r},'w')\nif '--recovered' in sys.argv: os._exit(0)\n" \
+           "faulthandler.dump_traceback_later(.3, exit=True, file=f); time.sleep(20)"
+    assert run(hang) == (True, 2) and "Timeout" in (TMP / "error.log").read_text("utf-8")
+
+
 def test_demo():
     """예시 화면이 설정대로 움직이고, 어떤 설정에서도 그려진다."""
     from gazecam.demo import SCENES, Demo

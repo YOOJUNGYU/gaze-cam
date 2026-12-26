@@ -1,11 +1,14 @@
 """GazeCam 창, 보정 화면, 시선 점, 단축키."""
 import ctypes
+import faulthandler
+import json
 import os
 import sys
 import threading
 import time
 import tkinter as tk
 import traceback
+import winreg
 from ctypes import wintypes
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -13,7 +16,7 @@ from tkinter import messagebox, ttk
 import cv2
 import numpy as np
 
-from . import __version__, cameras, gaze, outputs, settings, updater, widgets as ui
+from . import __version__, cameras, games, gaze, guard, outputs, settings, updater, widgets as ui
 from .avatar import Avatar
 from .demo import H as DH, W as DW, Demo
 from .engine import Engine
@@ -23,6 +26,8 @@ from .widgets import (AMBER, CARD, DEEP, EDGE, GREEN, INK, LAMP, ON_LAMP, PAPER,
                       Slider, Toggle, font, icon_font, px)
 
 ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)) / "assets"
+STATE = settings.DATA / "state.json"  # 다시 켜졌을 때 이어 갈 상태
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 user32 = ctypes.windll.user32
 
 
@@ -148,10 +153,11 @@ MODE_CARDS = {
     "C": ("\ue77b", "머리 위주", "고개로 돌리고 시선은 조금만 더합니다. 가장 안정적입니다."),
 }
 OUTPUT_HELP = {
-    "trackir": "헤드 트래킹(TrackIR)을 지원하는 게임에 씁니다. 유로트럭 2, 아세토 코르사 에보(0.9.1부터) 등입니다.\n"
-               "1. 추적을 시작합니다.   2. 그다음 게임을 켭니다.   3. 게임 설정에 TrackIR 항목이 있으면 켭니다.\n"
+    "trackir": "헤드 트래킹(TrackIR)을 지원하는 게임에 씁니다. 유로트럭 2, 아세토 코르사 컴페티치오네와 에보 등입니다.\n"
+               "GazeCam을 켠 뒤 게임을 켜고, 게임 설정에 TrackIR 항목이 있으면 켭니다. 컴페티치오네는 1번 조종석 시점에서만 됩니다.\n"
                "연결되면 위의 '추적 중' 아래에 게임 이름이나 번호가 나옵니다.",
-    "mouse": "헤드 트래킹은 없지만 마우스로 둘러볼 수 있는 게임에 씁니다.\n추적하는 동안 마우스가 함께 움직이므로 게임 안에서만 켜세요.",
+    "mouse": "헤드 트래킹은 없지만 마우스로 둘러볼 수 있는 게임에 씁니다.\n게임 창이 앞에 있을 때만 마우스를 움직입니다. "
+             "게임에서 단추를 누른 채 둘러본다면 '함께 누를 단추'를 고르세요.",
     "keys": "'왼쪽 보기', '오른쪽 보기' 키만 있는 게임에 씁니다. 화면 끝을 보면 키를 누르고, 반대쪽 끝을 보면 뗍니다.\n"
             "아래 키를 게임의 키 설정과 똑같이 맞추세요.",
     "udp": "OpenTrack 신호를 받는 프로그램이나 게임 모드에 씁니다.\n주소와 포트를 받는 쪽과 똑같이 맞추세요. 이 PC라면 127.0.0.1입니다.",
@@ -160,9 +166,12 @@ MODE_TEXT = {"A": "corner", "B": "corner", "C": "head"}
 
 
 class App:
-    def __init__(self):
+    def __init__(self, hidden=False, recovered=False):
         self.s = settings.load()
         root = self.root = tk.Tk()
+        state = read_state() if recovered else {}
+        if hidden or state.get("hidden"):
+            root.withdraw()
         root.title("GazeCam")
         root.resizable(False, False)
         root.configure(bg=PAPER)
@@ -179,7 +188,8 @@ class App:
         user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)  # Windows의 애니메이션 끄기 설정을 따른다
         self.playing = bool(on.value)
         outputs.register(ASSETS / "trackir")
-        self.engine = Engine(self.s, ASSETS)
+        self.engine = Engine(self.s, ASSETS, log_error)
+        self.game, self.saved = None, None  # 실행 중인 게임 (번호, 실행 파일 이름)
         self.dot = GazeDot(root, px(84))
         self.build()
         self.bind_hotkeys()
@@ -188,8 +198,22 @@ class App:
         self.closed = False
         root.protocol("WM_DELETE_WINDOW", self.hide)
         root.report_callback_exception = lambda *a: log_error(*a)
+        if not self.tray.ok:
+            root.deiconify()
+        settings.DATA.mkdir(parents=True, exist_ok=True)
+        self.hang_log = open(guard.HANG_LOG, "w", encoding="utf-8")
+        if recovered:
+            if self.s.output == "keys":  # 멈추기 전에 누르고 있던 키를 뗀다
+                for k in (self.s.key_left, self.s.key_right):
+                    if k in outputs.KEYS:
+                        outputs.send_key(k, False)
+            elif self.s.output == "mouse" and self.s.mouse_button:
+                outputs.send_button(self.s.mouse_button, False)
+            if state.get("tracking"):
+                self.engine.start()
+            self.tray.notify("GazeCam을 다시 켰습니다", "프로그램이 멈춰서 하던 상태로 되돌렸습니다.")
         threading.Thread(target=self.update_loop, daemon=True).start()
-        if self.s.calibration is None:
+        if self.s.calibration is None and not recovered and root.state() != "withdrawn":
             root.after(600, self.first_run)
         self.refresh()
 
@@ -313,13 +337,23 @@ class App:
                   "고개가 흔들려도 카메라는 움직이지 않습니다. '머리 위주' 방식에서는 항상 머리를 추적합니다.")
 
     def page_game(self):
-        self.field("\ue7fc", "연동 방식", "게임이 지원하는 방식을 고르세요. 대부분 '자동'이면 됩니다.",
-                   lambda p: self.combo(p, "output", settings.OUTPUTS, after=lambda: self.open_page("game")))
+        def auto(p):
+            f = tk.Frame(p, bg=CARD)
+            Button(f, "게임 추가", self.add_game, w=110, h=32, icon="\ue710", size=12).pack(side="left", padx=px(14))
+            Toggle(f, self.s.auto_game, lambda v: self.change("auto_game", v)).pack(side="left")
+            return f
+        self.field("\ue945", "게임을 켜면 자동으로 시작", "게임을 끄면 추적도 멈춥니다. 목록에 없는 게임은 켜 둔 채 [게임 추가]를 누르세요.",
+                   auto, h=50)
+        self.field("\ue7fc", "연동 방식", f"지금 {self.game_name()}에 쓰는 방식입니다. 바꾸면 이 게임에만 기억합니다." if self.game
+                   else "게임이 지원하는 방식을 고르세요. 대부분 '자동'이면 됩니다.",
+                   lambda p: self.combo(p, "output", settings.OUTPUTS, after=lambda: self.open_page("game")), h=50)
         out = self.s.output
         self.note("\ue946", OUTPUT_HELP[out], 74)
         keys = {k: k for k in outputs.KEYS}
         if out == "mouse":
-            self.row("mouse_ratio", 0.5, 60, ("조금", "많이"), "{:.1f}",
+            self.field("\ue962", "함께 누를 단추", "시점이 돌아가 있는 동안 누르고 있습니다.",
+                       lambda p: self.combo(p, "mouse_button", settings.BUTTONS), h=50)
+            self.row("mouse_ratio", 0.5, 60, ("조금", "많이"), "{:.1f}", h=50,
                      info=("\ue962", "마우스 이동량", "카메라 1도마다 마우스를 움직이는 거리입니다. 덜 돌면 높이세요.", "corner", ""))
         elif out == "keys":
             self.field("\ue765", "왼쪽 보기 키", "게임에서 왼쪽을 보는 키입니다.", lambda p: self.combo(p, "key_left", keys))
@@ -337,13 +371,16 @@ class App:
         self.row("invert")
 
     def page_app(self):
-        self.field("\ue722", "웹캠", "노트북 내장과 USB 웹캠을 모두 쓸 수 있습니다.", self.camera_combo)
+        self.field("\ue722", "웹캠", "노트북 내장과 USB 웹캠을 모두 쓸 수 있습니다.", self.camera_combo, h=50)
         fkeys = {f"F{i}": f"F{i}" for i in range(1, 13)}
-        self.field("\ue765", "추적 켜기/끄기 단축키", "게임 중에도 쓸 수 있습니다.", lambda p: self.combo(p, "hotkey_toggle", fkeys))
+        self.field("\ue765", "추적 켜기/끄기 단축키", "게임 중에도 쓸 수 있습니다.", lambda p: self.combo(p, "hotkey_toggle", fkeys),
+                   h=50)
         self.field("\ue765", "정면 맞추기 단축키", "카메라가 치우칠 때 정면을 보며 누르세요.",
-                   lambda p: self.combo(p, "hotkey_center", fkeys))
+                   lambda p: self.combo(p, "hotkey_center", fkeys), h=50)
+        self.field("\ue7e8", "Windows를 켤 때 함께 시작", "숨겨진 아이콘으로 조용히 켜집니다. 게임만 실행하면 되게 하려면 켜세요.",
+                   lambda p: Toggle(p, autostart(), autostart), h=50)
         self.field("\ue895", "자동 업데이트", "GitHub에서 새 버전만 확인합니다. 끄면 인터넷에 연결하지 않습니다.",
-                   lambda p: Toggle(p, self.s.auto_update, lambda v: self.change("auto_update", v)))
+                   lambda p: Toggle(p, self.s.auto_update, lambda v: self.change("auto_update", v)), h=50)
         f = tk.Frame(self.body, bg=CARD)
         f.place(x=px(20), y=self.y + px(6), width=px(924), height=px(40))
         self.foot = tk.Label(f, bg=CARD, fg=SOFT, font=font(12))
@@ -366,7 +403,7 @@ class App:
             f.bind("<Enter>", lambda _: enter())
             w.bind("<FocusIn>", lambda _: enter(), add="+")
 
-    def row(self, name, lo=None, hi=None, ends=None, fmt="", info=None):
+    def row(self, name, lo=None, hi=None, ends=None, fmt="", info=None, h=56):
         icon, title, text, scene, zone = info or INFO[name]
         cur, enter = getattr(self.s, name), lambda: self.show(scene, title, zone)
 
@@ -374,10 +411,10 @@ class App:
             self.change(name, v)
             enter()
         if lo is None:
-            self.field(icon, title, text, lambda p: Toggle(p, cur, put), enter)
+            self.field(icon, title, text, lambda p: Toggle(p, cur, put), enter, h)
         else:
             default = getattr(settings.Settings(), name)
-            self.field(icon, title, text, lambda p: Slider(p, cur, lo, hi, default, ends, fmt, put), enter)
+            self.field(icon, title, text, lambda p: Slider(p, cur, lo, hi, default, ends, fmt, put), enter, h)
 
     def cards(self, name, options, command):
         c = Cards(self.body, options, getattr(self.s, name), command, lambda k: None, w=301)
@@ -479,8 +516,11 @@ class App:
     # ---- 동작 ----
     def change(self, name, value):
         setattr(self.s, name, value)
-        if name in ("output", "mouse_ratio", "key_left", "key_right", "udp_host", "udp_port") and self.engine.tracking:
-            self.engine.start()
+        if name in settings.PER_GAME:
+            if self.game:
+                self.remember(self.game[1])
+            if self.engine.tracking:
+                self.engine.start()
         if name.startswith("hotkey"):
             self.bind_hotkeys()
         if self._save_job:
@@ -496,7 +536,7 @@ class App:
 
     def reset(self):
         if messagebox.askyesno("GazeCam", "보정을 뺀 모든 설정을 처음 값으로 되돌릴까요?"):
-            fresh = settings.Settings(calibration=self.s.calibration)
+            fresh = settings.Settings(calibration=self.s.calibration, tray_told=True)
             self.engine.stop()
             for k, v in vars(fresh).items():
                 setattr(self.s, k, v)
@@ -518,6 +558,47 @@ class App:
         if self.calibrating:
             return
         self.engine.stop() if self.engine.tracking else self.engine.start()
+
+    # ---- 게임 자동 시작 ----
+    def game_name(self):
+        return games.KNOWN.get(self.game[1], self.game[1])
+
+    def remember(self, exe):
+        self.s.games[exe] = {k: getattr(self.s, k) for k in settings.PER_GAME}
+
+    def add_game(self):
+        menu = tk.Menu(self.root, tearoff=0, font=font(13))
+        for exe in games.windowed():
+            menu.add_command(label=exe, command=lambda e=exe: (self.remember(e), self.save(), self.watch_game()))
+        if menu.index("end") is None:
+            menu.add_command(label="창이 열린 프로그램이 없습니다", state="disabled")
+        menu.tk_popup(*self.root.winfo_pointerxy())
+
+    def watch_game(self):
+        running = games.processes()
+        if self.game:
+            if running.get(self.game[0]) == self.game[1]:
+                return
+            self.game = self.engine.game_pid = None
+            if self.s.auto_game:
+                self.engine.stop()
+        else:
+            self.game = games.find(running, games.KNOWN.keys() | self.s.games.keys())
+            if not self.game:
+                return
+            self.engine.game_pid = self.game[0]
+            for k, v in (self.s.games.get(self.game[1]) or {"output": "trackir"}).items():
+                if k in settings.PER_GAME:
+                    settings.assign(self.s, k, v)
+            if self.engine.tracking:
+                self.engine.start()
+            elif self.s.auto_game and not self.calibrating:
+                self.engine.start()
+                ok = self.engine.tracking
+                self.tray.notify(f"{self.game_name()} 감지", f"추적을 시작했습니다. {self.s.hotkey_toggle}로 끌 수 있습니다." if ok
+                                 else self.engine.output_error)
+        if self.page == "game":
+            self.open_page("game")
 
     def recenter(self):
         self.engine.recenter()
@@ -572,25 +653,46 @@ class App:
 
     # ---- 주기 갱신 ----
     def refresh(self):
+        """한 부분이 실패해도 다음 갱신은 반드시 예약한다. 멈추면 단축키와 종료까지 함께 죽는다."""
+        try:
+            while self.events and not self.closed:
+                self.actions[self.events.pop(0)]()
+            if not self.closed:
+                self.update()
+        except Exception as e:
+            log_error(type(e), e, e.__traceback__)
+        finally:
+            if not self.closed:
+                self.root.after(16, self.refresh)
+
+    def update(self):
         e = self.engine
-        while self.events:
-            self.actions[self.events.pop(0)]()
-            if self.closed:
-                return
+        self.tick = getattr(self, "tick", 0) + 1
+        if self.tick % 30 == 1:  # 이 줄이 HANG초 동안 다시 불리지 않으면 끝내고, 지킴이가 다시 켠다
+            faulthandler.dump_traceback_later(guard.HANG, exit=True, file=self.hang_log)
+        if self.tick % 120 == 2:
+            self.watch_game()
         hidden = self.root.state() == "withdrawn"
         # 창도 없고 추적도 안 하면 웹캠을 끈다
         e.paused = hidden and not e.tracking and not self.s.show_gaze and not self.calibrating
+        self.write_state({"hidden": hidden, "tracking": e.tracking})
         self.tray.tip("GazeCam - 추적 중" if e.tracking else "GazeCam")
         self.dot.update(e.uv if self.s.show_gaze and not self.calibrating else None)
-        self.tick = getattr(self, "tick", 0) + 1
         # 게임 중에는 창을 거의 그리지 않아 성능을 아낀다
-        busy = e.tracking and self.root.focus_displayof() is None
+        busy = e.tracking and games.foreground_pid() != os.getpid()
         if not self.calibrating and self.root.state() == "normal" and self.tick % (60 if busy else 2) == 0:
             self.draw_demo()
             self.draw_avatar()
             if busy or self.tick % 4 == 0:
                 self.draw()
-        self.root.after(16, self.refresh)
+
+    def write_state(self, state):
+        if state != self.saved:
+            self.saved = state
+            try:
+                STATE.write_text(json.dumps(state), "utf-8")
+            except OSError:
+                pass
 
     def draw_avatar(self):
         now = time.perf_counter()
@@ -659,22 +761,54 @@ class App:
             self.change("tray_told", True)
 
     def quit(self):
+        """끝내는 도중 무엇이 막히더라도 8초 안에는 반드시 끝난다."""
         self.closed = True
-        self.tray.close()
-        self.engine.close()
-        self.hotkeys.close()
-        outputs.unregister()
-        self.save()
-        self.root.destroy()
+        faulthandler.cancel_dump_traceback_later()
+        end = threading.Timer(8, os._exit, (0,))
+        end.daemon = True
+        end.start()
+        for step in (outputs.unregister, self.save, self.engine.close, self.hotkeys.close, self.tray.close, self.root.destroy):
+            try:
+                step()
+            except Exception as e:
+                log_error(type(e), e, e.__traceback__)
+
+
+def read_state():
+    try:
+        d = json.loads(STATE.read_text("utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def autostart(on=None):
+    """Windows 시작 프로그램 등록. on이 없으면 지금 상태를 돌려준다."""
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+        if on:
+            winreg.SetValueEx(k, "GazeCam", 0, winreg.REG_SZ, f'"{sys.executable}" --hidden')
+        try:
+            if on is False:
+                winreg.DeleteValue(k, "GazeCam")
+            return bool(winreg.QueryValueEx(k, "GazeCam")[0])
+        except OSError:
+            return False
+
+
+_logged = {}
 
 
 def log_error(kind, value, tb):
+    text, now = "".join(traceback.format_exception(kind, value, tb)), time.monotonic()
+    if now - _logged.get(text, -60) < 60:  # 되풀이되는 오류로 기록이 넘치지 않게 한다
+        return
+    _logged[text] = now
     settings.DATA.mkdir(parents=True, exist_ok=True)
     path = settings.DATA / "error.log"
     if path.exists() and path.stat().st_size > 1_000_000:
         path.unlink()
     with open(path, "a", encoding="utf-8") as f:
-        f.write(time.strftime("%Y-%m-%d %H:%M:%S\n") + "".join(traceback.format_exception(kind, value, tb)) + "\n")
+        f.write(time.strftime("%Y-%m-%d %H:%M:%S\n") + text + "\n")
 
 
 def selftest():
@@ -692,6 +826,7 @@ def main():
     threading.excepthook = lambda a: log_error(a.exc_type, a.exc_value, a.exc_traceback)
     updater.block_network()
     if "--cleanup" in sys.argv:
+        autostart(False)
         return outputs.unregister()
     if "--selftest" in sys.argv:
         try:
@@ -705,7 +840,8 @@ def main():
         if not show_running():
             user32.MessageBoxW(None, "GazeCam이 이미 실행 중입니다.", "GazeCam", 0x40)
         return
-    if getattr(sys, "frozen", False) and settings.load().auto_update:
+    recovered = "--recovered" in sys.argv
+    if getattr(sys, "frozen", False) and not recovered and settings.load().auto_update:
         up = updater.ready(__version__, auto=True)
         if up and updater.install(up):
             return
@@ -713,4 +849,9 @@ def main():
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except OSError:
         pass
-    App().root.mainloop()
+    try:
+        App("--hidden" in sys.argv, recovered).root.mainloop()
+    except BaseException as e:
+        log_error(type(e), e, e.__traceback__)
+        os._exit(guard.CRASH)
+    os._exit(0)  # 웹캠 드라이버가 붙잡고 있어도 기다리지 않는다

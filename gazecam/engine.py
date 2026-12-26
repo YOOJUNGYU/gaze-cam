@@ -2,15 +2,16 @@
 import threading
 import time
 
-from . import cameras, outputs
+from . import cameras, games, outputs
 from .control import Controller, Sample
 from .gaze import GazeMap, OneEuro
 from .tracker import Tracker
 
 
 class Engine:
-    def __init__(self, settings, assets):
-        self.s, self.assets = settings, assets
+    def __init__(self, settings, assets, log=lambda *a: None):
+        self.s, self.assets, self.log = settings, assets, log
+        self.game_pid = None
         self.map = None
         if settings.calibration:
             try:
@@ -30,9 +31,18 @@ class Engine:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._controller = Controller()
-        self._threads = [threading.Thread(target=t, daemon=True) for t in (self._camera_loop, self._output_loop)]
+        self._threads = [threading.Thread(target=self._keep, args=(t,), daemon=True) for t in (self._camera_loop, self._output_loop)]
         for t in self._threads:
             t.start()
+
+    def _keep(self, loop):
+        """오류가 나도 스레드를 살려 둔다. 죽으면 화면은 멀쩡한데 추적만 멈춘다."""
+        while not self._stop.is_set():
+            try:
+                loop()
+            except Exception as e:
+                self.log(type(e), e, e.__traceback__)
+                self._stop.wait(1.0)
 
     # ---- 카메라 ----
     def _camera_loop(self):
@@ -61,10 +71,11 @@ class Engine:
         gaze_filter, head_filter, last, misses = OneEuro(), OneEuro(1.0, 0.05), time.perf_counter(), 0
         period = 1 / 30
         while not self._stop.is_set() and self.s.camera == wanted and not self.paused:
+            asked = time.perf_counter()
             ok, img = cap.read()
             if not ok:
                 misses += 1
-                if misses > 10:
+                if misses > 10 or time.perf_counter() - asked > 1:  # 뽑힌 USB는 한 번 읽는 데 10초씩 걸린다
                     self.error = "웹캠 영상을 받을 수 없습니다. 연결을 확인하거나 웹캠을 쓰는 다른 앱을 끄세요."
                     return
                 time.sleep(0.05)
@@ -123,7 +134,7 @@ class Engine:
             self.output_error = "먼저 [시선 보정]을 해 주세요."
             return
         try:
-            out = outputs.create(self.s, self.assets / "trackir")
+            out = outputs.create(self.s, self.assets / "trackir", lambda: games.focused(self.game_pid))
         except (OSError, ValueError) as e:
             self.output_error = str(e)
             return
@@ -135,7 +146,10 @@ class Engine:
         with self._lock:
             out, self.output = self.output, None
             if out:
-                out.close()
+                try:
+                    out.close()
+                except Exception as e:
+                    self.log(type(e), e, e.__traceback__)
 
     def recenter(self):
         face = self.face
