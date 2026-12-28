@@ -66,6 +66,13 @@ class _ENTRY(ctypes.Structure):
                 ("priority", wintypes.LONG), ("flags", wintypes.DWORD), ("exe", wintypes.WCHAR * 260)]
 
 
+class _MODULE(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("id", wintypes.DWORD), ("pid", wintypes.DWORD), ("g", wintypes.DWORD),
+                ("p", wintypes.DWORD), ("base", _P), ("length", wintypes.DWORD), ("handle", _P),
+                ("name", wintypes.WCHAR * 256), ("path", wintypes.WCHAR * 260)]
+
+
+_k.Module32FirstW.argtypes = _k.Module32NextW.argtypes = [_P, ctypes.POINTER(_MODULE)]
 _k.CreateToolhelp32Snapshot.restype = _u.GetForegroundWindow.restype = _P
 _k.Process32FirstW.argtypes = _k.Process32NextW.argtypes = [_P, ctypes.POINTER(_ENTRY)]
 _k.CloseHandle.argtypes = [_P]
@@ -118,19 +125,75 @@ def windowed():
     return sorted({running[p] for p in pids if p in running and p != os.getpid()} - SYSTEM)
 
 
+def scs_folder(exe, docs=None):
+    if docs is None:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            docs = os.path.expandvars(winreg.QueryValueEx(k, "Personal")[0])  # OneDrive로 옮긴 문서 폴더도 따른다
+    return Path(docs) / SCS[exe]
+
+
 def trackir_off(exe, docs=None):
     """유로트럭·아메리칸 트럭의 설정 파일에서 TrackIR이 꺼져 있는지."""
     if exe not in SCS:
         return False
     try:
-        if docs is None:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
-                docs = os.path.expandvars(winreg.QueryValueEx(k, "Personal")[0])  # OneDrive로 옮긴 문서 폴더도 따른다
-        text = (Path(docs) / SCS[exe] / "config.cfg").read_text("utf-8", "replace")
+        text = (scs_folder(exe, docs) / "config.cfg").read_text("utf-8", "replace")
     except OSError:
         return False
     return re.search(r'^\s*uset\s+g_trackir\s+"0"', text, re.M) is not None
+
+
+def scs_mixes(exe, docs=None):
+    """가장 최근에 쓴 프로필의 controls.sii에서 TrackIR 줄만 {이름: 식}으로. 못 찾으면 빈 dict."""
+    if exe not in SCS:
+        return {}
+    try:
+        folder = scs_folder(exe, docs)
+        files = [f for d in ("profiles", "steam_profiles") for f in (folder / d).glob("*/controls.sii")]
+        text = max(files, key=lambda f: f.stat().st_mtime).read_text("utf-8", "replace")
+    except (OSError, ValueError):
+        return {}
+    return dict(re.findall(r'"mix (trackir\w+) `([^`]*)`"', text))
+
+
+def modules(pid):
+    """그 프로그램이 불러온 DLL 경로들. 읽을 수 없으면 None."""
+    snap, m, found = _k.CreateToolhelp32Snapshot(0x18, pid), _MODULE(), []
+    if snap in (None, _P(-1).value):
+        return None
+    m.size = ctypes.sizeof(m)
+    more = _k.Module32FirstW(snap, ctypes.byref(m))
+    while more:
+        found.append(m.path)
+        more = _k.Module32NextW(snap, ctypes.byref(m))
+    _k.CloseHandle(snap)
+    return found
+
+
+def report(game, engine, dll_dir, docs=None):
+    """연결이 어디서 끊기는지 가리는 정보. 사용자 이름이 든 경로는 넣지 않는다."""
+    out = engine.output
+    lines = [f"연동 방식: {engine.s.output}, 추적: {'켬' if out else '끔'}, 지금 각도: {engine.angle:+.0f}도",
+             f"머리 추적: {'켬' if engine.s.head_on else '끔'}, 방식 {engine.s.mode}"]
+    if hasattr(out, "ids"):
+        lines.append("게임 번호 {}, 답한 번호 {}".format(*out.ids))
+    if not game:
+        return "\n".join(lines + ["게임: 찾지 못함"])
+    pid, exe = game
+    lines.append(f"게임: {exe}")
+    dlls = modules(pid)
+    if dlls is None:
+        lines.append("DLL: 읽을 수 없음(게임이 관리자 권한일 수 있음)")
+    else:
+        ours = os.path.normcase(os.path.abspath(dll_dir))
+        hit = [Path(d).name + (" (GazeCam)" if os.path.normcase(os.path.dirname(os.path.abspath(d))) == ours else " (다른 프로그램)")
+               for d in dlls if re.search(r"npclient|freetrack|tobii|trackir", Path(d).name, re.I)]
+        lines.append("DLL: " + (", ".join(hit) or "추적용 DLL을 불러오지 않음"))
+    if exe in SCS:
+        lines.append(f"g_trackir: {'0' if trackir_off(exe, docs) else '0이 아님'}")
+        lines += [f"{k}: {v}" for k, v in scs_mixes(exe, docs).items()] or ["controls.sii에서 TrackIR 줄을 찾지 못함"]
+    return "\n".join(lines)
 
 
 def elevated(pid):
@@ -153,6 +216,11 @@ def problem(exe, pid, output):
     """이 연동 방식이 듣지 않을 까닭을 알면 그 안내, 모르면 빈 글."""
     if output == "trackir" and trackir_off(exe):
         return f'게임의 TrackIR이 꺼져 있습니다. 게임을 끄고 문서\\{SCS[exe]}\\config.cfg의 g_trackir를 "1"로 바꾸세요.'
+    mixes = scs_mixes(exe) if output == "trackir" else {}
+    for name, need in (("trackiron", "trackir.device.active"), ("trackiryaw", "trackir.device.position.yaw")):
+        if name in mixes and need not in mixes[name] and mixes[name].strip() != "1":
+            return (f"게임 프로필이 TrackIR을 쓰지 않게 바뀌어 있습니다({name}). 게임을 끄고 문서\\{SCS[exe]} 안의 profiles 또는 "
+                    f"steam_profiles에서 쓰는 프로필의 controls.sii를 복사해 둔 뒤, {name} 줄의 ` ` 안을 {need}?0 으로 바꾸세요.")
     if output in ("mouse", "keys") and elevated(pid) and not elevated(os.getpid()):
         return "게임이 관리자 권한이라 Windows가 마우스와 키를 막습니다. 게임을 일반 권한으로 켜세요."
     return ""

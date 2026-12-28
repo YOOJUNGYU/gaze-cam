@@ -161,6 +161,11 @@ class Engine:
                 except Exception as e:
                     self.log(type(e), e, e.__traceback__)
 
+    def game_closed(self):
+        with self._lock:
+            if isinstance(self.output, outputs.TrackIR):
+                self.output.forget()
+
     def recenter(self):
         """최근 0.5초의 가운데 값을 쓴다. 한 장만 쓰면 눈을 깜박이거나 떨린 순간이 그대로 저장된다."""
         recent = list(self.recent)

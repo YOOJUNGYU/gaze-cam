@@ -354,7 +354,10 @@ class App:
         out = self.s.output
         self.note("\ue7ba" if self.problem else "\ue946", self.problem or OUTPUT_HELP[out], 74)
         keys = {k: k for k in outputs.KEYS}
-        if out == "mouse":
+        if out == "trackir":
+            self.field("\ue9d9", "연결 진단", "운전석까지 들어간 채 누르세요. 상태가 복사됩니다. 어디로도 보내지 않습니다.",
+                       lambda p: Button(p, "진단 복사", self.copy_report, w=110, h=32, size=12), h=50)
+        elif out == "mouse":
             self.field("\ue962", "함께 누를 단추", "시점이 돌아가 있는 동안 누르고 있습니다.",
                        lambda p: self.combo(p, "mouse_button", settings.BUTTONS), h=50)
             self.row("mouse_ratio", 0.5, 60, ("조금", "많이"), "{:.1f}", h=50,
@@ -597,6 +600,12 @@ class App:
         return self.problem or f"추적을 시작했습니다. 연동 방식: {settings.OUTPUTS[now]}" + (
             f"\n이 게임에는 '{settings.OUTPUTS[best]}'을 권합니다. '게임별 안내' 탭을 보세요." if best != now else "")
 
+    def copy_report(self):
+        text = f"GazeCam {__version__}\n" + games.report(self.game, self.engine, ASSETS / "trackir")
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        messagebox.showinfo("GazeCam 진단 (복사됨)", text)
+
     def check_game(self):
         old, self.problem = self.problem, games.problem(self.game[1], self.game[0], self.s.output) if self.game else ""
         if self.problem != old and self.page == "game":
@@ -619,6 +628,7 @@ class App:
                 return
             self.game = self.engine.game_pid = None
             self.check_game()
+            self.engine.game_closed()
             if self.s.auto_game:
                 self.engine.stop()
         else:

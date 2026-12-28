@@ -38,8 +38,9 @@ def load_games(path):
     with open(path, encoding="latin-1", newline="") as f:
         for row in csv.reader(f, delimiter=";"):
             if len(row) == 8 and row[6].strip().isdigit() and len(row[7].strip()) == 22:
-                key = bytes.fromhex(row[7].strip()[4:20])
-                # opentrack csv.cpp와 같이 4바이트씩 뒤집는다. 순서가 틀리면 게임이 연결만 되고 각도를 풀지 못한다
+                # opentrack csv.cpp와 같게 한다. V160 게임(유로트럭 2, 컴페티치오네 등)은 암호를 쓰지 않아 키가 0이고,
+                # 나머지는 4바이트씩 뒤집는다. 틀리면 게임이 연결만 되고 각도를 읽지 못한다
+                key = bytes(8) if row[3] == "V160" else bytes.fromhex(row[7].strip()[4:20])
                 games[int(row[6])] = (row[1], key[3::-1] + key[:3:-1])
     return games
 
@@ -109,15 +110,24 @@ class TrackIR:
         gid = m.GameID
         if gid != self._id:
             name, key = self._games.get(gid, (f"목록에 없는 게임 (ID {gid})", bytes(8)))
+            self._since = time.monotonic()
             m.Table[:] = key
             m.GameID2 = gid
             m.DataID = 0
             self._id = gid
-            self.status = f"연결됨: {name}"
+            self.status = f"연결됨: {name}" if gid else "게임 연결 대기 중"
         else:
             if not gid and time.monotonic() - self._since > 40:
                 self.status = "게임이 연결하지 않았습니다. 게임을 다시 켜도 같으면 '게임 연동' 탭에서 다른 방식을 고르세요."
             m.DataID = (m.DataID + 1) & 0x1FFFFFFF
+
+    def forget(self):
+        """게임이 꺼졌다. 게임은 번호를 지우지 않고 끝나므로 그대로 두면 계속 연결된 것처럼 보인다."""
+        self._m.GameID = 0
+
+    @property
+    def ids(self):
+        return self._m.GameID, self._m.GameID2
 
     def close(self):
         if self._dummy:

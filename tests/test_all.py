@@ -161,30 +161,35 @@ def test_feedback():
 
 
 def test_trackir_key():
-    """유로트럭 2의 키로 게임이 하듯 암호를 풀어 각도를 읽는다. 키는 opentrack csv.cpp의 바이트 순서로 적은 값이다."""
-    key = bytes.fromhex("8BFF4B1B6629A33E")
-    out = outputs.TrackIR(ROOT / "assets/trackir")
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:  # DLL은 키를 한 번만 읽으므로 새 사본을 쓴다
-        dll = ctypes.WinDLL(shutil.copy(ROOT / "assets/trackir/NPClient64.dll", Path(d) / "np_key.dll"))
-        dll.NP_RegisterProgramProfileID(ctypes.c_ushort(13602))
-        out.send(45, 0)
-        out.send(45, 0)
-        buf = (ctypes.c_ubyte * 68)()
-        assert dll.NP_GetData(buf) == 0
-        var = 0x88
-        for i, n in enumerate(range(67, -1, -1)):
-            buf[n] ^= key[i % 8] ^ var
-            var = (var + n + buf[n]) & 0xFF
-        yaw = np.frombuffer(buf, np.float32)[4]
-        out._m.GameID = 0  # 다음 시험에 남지 않게 한다
-        out.close()
-        assert abs(yaw + 16383 / 4) < 2, f"게임이 각도를 풀지 못함: {yaw}"
+    """게임이 하듯 새 DLL로 각도를 읽는다. V160 게임은 그대로, 나머지는 opentrack csv.cpp 순서의 키로 풀어야 읽힌다."""
+    with open(ROOT / "assets/trackir/games.csv", encoding="latin-1") as f:
+        rows = [r.rstrip("\n").split(";") for r in f]
+    other = next(r for r in rows if len(r) == 8 and r[3] == "V170" and len(r[7]) == 22 and r[7][4:20] != "0" * 16)
+    h = [other[7][i:i + 2] for i in range(0, 22, 2)]
+    key = bytes.fromhex("".join((h[5], h[4], h[3], h[2], h[9], h[8], h[7], h[6])))
+    for n, (gid, key) in enumerate(((13602, None), (8140, None), (int(other[6]), key))):
+        out = outputs.TrackIR(ROOT / "assets/trackir")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:  # DLL은 키를 한 번만 읽으므로 새 사본을 쓴다
+            dll = ctypes.WinDLL(shutil.copy(ROOT / "assets/trackir/NPClient64.dll", Path(d) / f"np_key{n}.dll"))
+            dll.NP_RegisterProgramProfileID(ctypes.c_ushort(gid))
+            out.send(45, 0)
+            out.send(45, 0)
+            buf = (ctypes.c_ubyte * 68)()
+            assert dll.NP_GetData(buf) == 0
+            var = 0x88
+            for i, at in enumerate(range(67, -1, -1) if key else ()):
+                buf[at] ^= key[i % 8] ^ var
+                var = (var + at + buf[at]) & 0xFF
+            yaw = np.frombuffer(buf, np.float32)[4]
+            out.forget()  # 다음 시험에 남지 않게 한다
+            out.close()
+            assert abs(yaw + 16383 / 4) < 2, f"게임 {gid}이 각도를 읽지 못함: {yaw}"
 
 
 def test_trackir():
     assert ctypes.sizeof(outputs._Shared) == 108 and outputs._Shared.GameID.offset == 92
     out = outputs.TrackIR(ROOT / "assets/trackir")
-    assert len(out._games) > 500 and out._games[8140][1] == bytes.fromhex("BBA3E8E48251E150")
+    assert len(out._games) > 500 and out._games[8140][1] == bytes(8)
     dll = ctypes.WinDLL(str(ROOT / "assets/trackir/NPClient64.dll"))
 
     class Data(ctypes.Structure):
@@ -203,7 +208,10 @@ def test_trackir():
     assert ft.FTGetData(buf) and abs(np.frombuffer(buf, np.float32)[3] - math.radians(30)) < 1e-4
     out._m.GameID = 8140
     out.send(1, 0)
-    assert "Competizione" in out.status and bytes(out._m.Table)[0] == 0xBB and out._m.GameID2 == 8140
+    assert "Competizione" in out.status and bytes(out._m.Table) == bytes(8) and out._m.GameID2 == 8140
+    out.forget()
+    out.send(1, 0)
+    assert out.status == "게임 연결 대기 중" and out.ids == (0, 0), "게임이 꺼지면 연결 표시도 사라진다"
     out._m.GameID = 999999
     out.send(1, 0)
     assert "999999" in out.status and not any(out._m.Table)
@@ -341,6 +349,22 @@ def test_games():
         cfg.write_text(f'uset g_fps "0"\nuset g_trackir "{v}"\n')
         assert games.trackir_off("eurotrucks2.exe", TMP) == (v == "0")
     assert not games.trackir_off("acs.exe", TMP) and not games.trackir_off("amtrucks.exe", TMP)
+    con = TMP / "Euro Truck Simulator 2/steam_profiles/41/controls.sii"; con.parent.mkdir(parents=True)
+    con.write_text('config_lines[1]: "mix trackiron `trackir.device.active?0`"\n config_lines[2]: "mix trackiryaw `-joy2.rx`"\n')
+    mix = games.scs_mixes("eurotrucks2.exe", TMP)
+    assert mix == {"trackiron": "trackir.device.active?0", "trackiryaw": "-joy2.rx"} and games.scs_mixes("acs.exe", TMP) == {}
+    real, games.scs_folder = games.scs_folder, lambda exe, docs=None: TMP / games.SCS[exe]
+    try:
+        cfg.write_text('uset g_trackir "1"')
+        assert "trackiryaw" in games.problem("eurotrucks2.exe", 1, "trackir") and not games.problem("eurotrucks2.exe", 1, "mouse")
+        con.write_text('"mix trackiron `1`" "mix trackiryaw `trackir.device.position.yaw?0`"')
+        assert games.problem("eurotrucks2.exe", 1, "trackir") == ""
+    finally:
+        games.scs_folder = real
+    assert any(d.lower().endswith("npclient64.dll") for d in games.modules(os.getpid())), "test_trackir가 불러온 DLL"
+    fake = type("E", (), dict(output=None, angle=3.0, s=S()))
+    text = games.report((os.getpid(), "eurotrucks2.exe"), fake, ROOT / "assets/trackir", TMP)
+    assert "NPClient64.dll (GazeCam)" in text and "trackiryaw: trackir.device" in text, text
     assert games.elevated(os.getpid()) == bool(ctypes.windll.shell32.IsUserAnAdmin())
     settings.assign(s, "output", "없음"); settings.assign(s, "mouse_ratio", 1e9)
     assert (s.output, s.mouse_ratio) == ("trackir", 10.0)
