@@ -10,7 +10,8 @@
 1. **[GazeCam-Setup.exe 내려받기](https://github.com/YOOJUNGYU/gaze-cam/releases/latest/download/GazeCam-Setup.exe)** 후 실행합니다. Windows 10/11 64비트용이고 관리자 권한은 필요 없습니다.
 2. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다. 유료 코드 서명이 없어서 나오는 경고입니다.
 3. 처음 켜면 시선 보정을 합니다. 화면의 점을 눈으로 따라가면 되고 약 30초 걸립니다.
-4. 게임을 켜면 추적이 자동으로 시작됩니다. **F9**로 직접 켜고 끌 수도 있습니다. 카메라가 치우치면 정면을 보며 **F10**을 누릅니다.
+4. '게임 연동' 탭에서 게임에 맞는 **연동 방식**을 고릅니다. 유로트럭 2는 'TrackIR/FreeTrack'입니다.
+5. 게임을 켜면 추적이 시작됩니다. **Ctrl+F9**로 직접 켜고 끌 수도 있습니다. 카메라가 치우치면 정면을 보며 **Ctrl+F10**을 누릅니다.
 
 오른쪽 위 아바타는 고개, 눈동자, 눈 깜빡임을 실시간으로 따라 합니다. 추적이 잘 되는지 바로 확인할 수 있습니다.
 
@@ -23,22 +24,33 @@
 
 | 방식 | 쓰는 곳 |
 |---|---|
-| 자동 (TrackIR/FreeTrack) | 헤드 트래킹을 지원하는 게임. GazeCam을 먼저 켜고, 게임 설정에 TrackIR 항목이 있으면 켭니다 |
-| 마우스 시점 | 마우스로 둘러볼 수 있는 게임 |
+| TrackIR/FreeTrack | 헤드 트래킹을 지원하는 게임. GazeCam을 먼저 켜고, 게임 설정에 TrackIR 항목이 있으면 켭니다 |
+| 마우스 시점 | 마우스로 둘러볼 수 있는 게임. 게임의 회전 한계에 닿거나 마우스를 직접 움직이면 가운데가 어긋날 수 있어, TrackIR이 되는 게임에는 권하지 않습니다 |
 | 좌우 보기 키 | 보기 키만 있는 게임 |
 | OpenTrack UDP | OpenTrack 신호를 받는 게임 모드. GazeCam이 직접 보내므로 OpenTrack 프로그램은 필요 없습니다 |
 
 게임패드 스틱으로만 둘러볼 수 있는 게임과, 안티치트가 막는 게임에서는 쓸 수 없습니다.
 
-추가로 설치할 것은 없습니다. 알려진 게임(아세토 코르사 시리즈, 유로트럭 2, 아메리칸 트럭, iRacing, RaceRoom, BeamNG, rFactor 2, Automobilista 2, Project CARS 2)은 켜면 추적을 시작하고 끄면 멈춥니다.
-다른 게임은 켜 둔 채 '게임 연동' 탭의 **게임 추가**를 누르면 됩니다. 연동 방식과 마우스·키 설정은 게임별로 기억합니다.
+추가로 설치할 것은 없습니다. 알려진 게임(아세토 코르사 시리즈, 유로트럭 2, 아메리칸 트럭, iRacing, RaceRoom, BeamNG, rFactor 2, Automobilista 2, Project CARS 2, WRC 10)은 켜면 추적을 시작하고 끄면 멈춥니다.
+다른 게임은 켜 둔 채 '게임 연동' 탭의 **게임 추가**를 누르면 됩니다. 연동 방식은 게임에 따라 저절로 바뀌지 않습니다. 고른 방식을 모든 게임에 씁니다.
 '프로그램' 탭에서 **Windows를 켤 때 함께 시작**을 켜 두면 게임만 실행하면 됩니다.
 
 연결되면 GazeCam의 '추적 중' 아래에 게임 이름이나 번호가 나옵니다.
 
-- **유로트럭 2 / 아메리칸 트럭:** 반응이 없으면 게임을 끄고 `문서\Euro Truck Simulator 2\config.cfg`(아메리칸 트럭은 `문서\American Truck Simulator\config.cfg`)에서 `uset g_trackir "1"`인지 확인합니다.
-- **아세토 코르사 컴페티치오네:** TrackIR을 지원하므로 '자동'으로 시작합니다. 조종석 시점 중 1번에서만 움직입니다. 반응이 없으면 게임의 카메라 설정을 기본값으로 되돌려 저장하고, 그래도 안 되면 연동 방식을 '마우스 시점'으로 바꿔 보세요.
-- **아세토 코르사 에보:** 자동으로 '마우스 시점'을 씁니다. 0.9.1에 TrackIR 지원이 들어갔지만 공개된 게임 키가 없어 '자동' 방식으로는 움직이지 않을 수 있습니다. 덜 돌거나 너무 돌면 '마우스 이동량'을 조절합니다.
+### 게임별 설정
+
+앱의 '게임별 안내' 탭에도 같은 내용이 있습니다. 공개된 자료를 모은 것이며, 실제 게임에서 직접 확인한 것은 아직 없습니다.
+
+| 게임 | 연동 방식 | 게임 안에서 할 일 |
+|---|---|---|
+| 유로트럭 2, 아메리칸 트럭 | TrackIR/FreeTrack | 'Eye Tracking HW'는 끕니다. 안 움직이면 게임을 끄고 `문서\Euro Truck Simulator 2\config.cfg`(아메리칸 트럭은 `문서\American Truck Simulator\config.cfg`)에서 `uset g_trackir "1"`로 바꿉니다 |
+| WRC 10 | 좌우 보기 키 | Key bindings → View의 Look left, Look right를 GazeCam의 두 키와 똑같이 지정합니다. TrackIR 지원 게임 목록에 없어 부드럽게 따라 돌지는 않습니다 |
+| 아세토 코르사 에보 | 좌우 보기 키 | 왼쪽/오른쪽 보기 키를 GazeCam과 똑같이 지정합니다. 되는 방식을 아직 확인하지 못했습니다. TrackIR 탭은 실제로 동작하지 않는다는 보고가 있습니다 |
+| 아세토 코르사, 컴페티치오네 | TrackIR/FreeTrack | 설정은 그대로 두고 조종석 시점을 씁니다 |
+| iRacing | TrackIR/FreeTrack | Options → Graphics → Enable TrackIR을 켭니다 |
+| RaceRoom, BeamNG, rFactor 2 | TrackIR/FreeTrack | 바꿀 것이 없습니다 |
+| Automobilista 2 | TrackIR/FreeTrack | 'Steam VR 모드로 실행'하고 헬멧 카메라를 씁니다 |
+| Project CARS 2 | TrackIR/FreeTrack | 확인된 안내가 없습니다. 안 움직이면 'Steam VR 모드로 실행'해 봅니다 |
 
 ## 잘 안 될 때
 

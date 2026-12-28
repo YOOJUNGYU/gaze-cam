@@ -87,7 +87,7 @@ def test_gaze():
     assert abs(m.apply(fake_face(0, 0, yaw=12))[0]) < 0.1, "고개만 돌리면 시선은 그대로"
     closed = fake_face(0, 0); closed.openness = 0.05
     assert m.apply(closed) is None
-    m.recenter(fake_face(0.3, 0.1, 5))
+    m.recenter(*m.apply(fake_face(0.3, 0.1, 5)), 5, 0)
     assert abs(m.apply(fake_face(0.3, 0.1, 5))[0]) < 1e-6 and abs(m.yaw0 - 5) < 1e-6
     raises(ValueError, gaze.fit, [fake_face(0, 0, 0, rng) for _ in targets], targets)
     raises(ValueError, gaze.fit, faces[:10], targets[:10])
@@ -308,13 +308,35 @@ def test_games():
     run = games.processes()
     assert run[os.getpid()].startswith("python") and games.find(run, {"없는게임.exe"}) is None
     assert games.find({7: "ac2-win64-shipping.exe"}, games.KNOWN) == (7, "ac2-win64-shipping.exe")
+    assert games.GUIDE.keys() == games.KNOWN.keys() and all(g[0] in settings.OUTPUTS for g in games.GUIDE.values())
     p = TMP / "g.json"
-    s = S(games={"x.exe": {"output": "mouse"}}); s.save(p)
-    assert settings.load(p).games == s.games
-    p.write_text('{"games": {"x.exe": 3}, "mouse_button": "left"}')
-    assert settings.load(p) == S()
+    s = S(games=["x.exe"], hotkey_center="F10"); s.save(p)
+    assert settings.load(p) == s
+    p.write_text('{"games": {"x.exe": {"output": "mouse"}}, "mouse_button": "left", "hotkey_toggle": "F9", "hotkey_center": "F7"}')
+    assert settings.load(p) == S(games=["x.exe"], hotkey_center="F7"), "0.4 파일"
+    cfg = TMP / "Euro Truck Simulator 2/config.cfg"; cfg.parent.mkdir()
+    for v in "01":
+        cfg.write_text(f'uset g_fps "0"\nuset g_trackir "{v}"\n')
+        assert games.trackir_off("eurotrucks2.exe", TMP) == (v == "0")
+    assert not games.trackir_off("acs.exe", TMP) and not games.trackir_off("amtrucks.exe", TMP)
+    assert games.elevated(os.getpid()) == bool(ctypes.windll.shell32.IsUserAnAdmin())
     settings.assign(s, "output", "없음"); settings.assign(s, "mouse_ratio", 1e9)
     assert (s.output, s.mouse_ratio) == ("trackir", 10.0)
+
+
+def test_recenter():
+    """눈을 깜박이거나 튄 한 장이 정면을 망치지 않는다."""
+    from collections import deque
+    from gazecam.engine import Engine
+    e = Engine.__new__(Engine)
+    e.s, e.map = S(), gaze.fit(*calibration(np.random.default_rng(1)))
+    before = e.map.to_dict()
+    e.recent = deque([(0.2, 0.1, 4, 1)] * 4)
+    e.recenter()
+    assert e.map.to_dict() == before and e.s.calibration is None, "눈이 안 잡히면 그대로 둔다"
+    e.recent = deque([(0.2, 0.1, 4, 1)] * 12 + [(1.5, -1.5, 40, 30)] * 3)
+    e.recenter()
+    assert np.allclose(np.subtract(before["bias"], e.map.bias), (0.2, 0.1)) and (e.map.yaw0, e.map.pitch0) == (4, 1)
 
 
 def test_keep():

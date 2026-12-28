@@ -8,13 +8,12 @@ DATA = Path(os.environ.get("GAZECAM_DATA") or Path(os.environ.get("APPDATA", Pat
 
 MODES = {"A": "비례 (기본)", "B": "각도 전환", "C": "머리 위주"}
 OUTPUTS = {
-    "trackir": "자동 (TrackIR/FreeTrack)",
+    "trackir": "TrackIR/FreeTrack",
     "mouse": "마우스 시점",
     "keys": "좌우 보기 키",
     "udp": "OpenTrack UDP",
 }
 BUTTONS = {"": "누르지 않음", "right": "오른쪽 단추", "middle": "가운데 단추"}
-PER_GAME = ("output", "mouse_ratio", "mouse_button", "key_left", "key_right", "udp_host", "udp_port")
 RANGES = {
     "gaze_gain": (0.2, 5), "head_gain": (0.2, 5), "smooth": (0, 1),
     "deadzone": (0, 0.6), "max_angle": (10, 180), "curve": (0.5, 4), "step_angle": (10, 120),
@@ -44,19 +43,22 @@ class Settings:
     key_right: str = "Num6"
     udp_host: str = "127.0.0.1"
     udp_port: int = 4242
-    hotkey_toggle: str = "F9"
-    hotkey_center: str = "F10"
+    hotkey_toggle: str = "Ctrl+F9"  # Ctrl 없는 F9, F10은 게임이 쓴다(유로트럭 2의 F10은 스크린샷)
+    hotkey_center: str = "Ctrl+F10"
     auto_update: bool = True
     tray_told: bool = False  # 숨겨진 아이콘 안내를 한 번 보여 줬는지
     auto_game: bool = True  # 게임을 켜면 추적을 시작하고, 끄면 멈춘다
-    games: dict = field(default_factory=dict)  # {실행 파일 이름: {PER_GAME 값}}
+    games: list = field(default_factory=list)  # 사용자가 추가한 게임의 실행 파일 이름
     calibration: dict | None = None
 
     def save(self, path=None):
         path = Path(path or DATA / "settings.json")
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=1), "utf-8")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(asdict(self), ensure_ascii=False, indent=1))
+            f.flush()
+            os.fsync(f.fileno())  # PC가 갑자기 꺼져도 보정 값이 빈 파일이 되지 않게 한다
         os.replace(tmp, path)
 
 
@@ -93,7 +95,11 @@ def load(path=None):
         if f.name == "calibration":
             s.calibration = v if isinstance(v, dict) else None
         elif f.name == "games":
-            s.games = {k: g for k, g in v.items() if isinstance(g, dict)} if isinstance(v, dict) else {}
+            s.games = [g for g in v if isinstance(g, str)] if isinstance(v, (list, dict)) else []
         else:
             assign(s, f.name, v)
+    if not isinstance(raw.get("games"), list):  # 0.4 이하의 파일. 게임 키와 겹치던 옛 기본 단축키만 바꾼다
+        for name, old in (("hotkey_toggle", "F9"), ("hotkey_center", "F10")):
+            if getattr(s, name) == old:
+                setattr(s, name, "Ctrl+" + old)
     return s

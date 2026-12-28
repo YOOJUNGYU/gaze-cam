@@ -1,6 +1,9 @@
 """카메라 스레드(추적)와 출력 스레드(120Hz)."""
 import threading
 import time
+from collections import deque
+
+import numpy as np
 
 from . import cameras, games, outputs
 from .control import Controller, Sample
@@ -20,6 +23,7 @@ class Engine:
                 settings.calibration = None
         self.face = self.frame = self.uv = self.sample = None
         self.sample_at = 0.0
+        self.recent = deque(maxlen=15)  # 눈을 뜬 최근 약 0.5초. [정면 맞추기]에 쓴다
         self.fps = 0.0
         self.angle = 0.0
         self.error = "웹캠을 켜는 중…"
@@ -58,12 +62,16 @@ class Engine:
                 self.error = f"'{wanted}' 웹캠이 연결되어 있지 않습니다." if wanted else "연결된 웹캠이 없습니다."
                 self._stop.wait(1.0)
                 continue
+            if not wanted and self.map:
+                # 보정은 웹캠마다 다르다. USB를 꽂아 순서가 바뀌어도 보정한 웹캠을 계속 쓴다
+                wanted = self.s.camera = found[0]
             cap = cameras.open_camera(found.index(wanted) if wanted else 0)
             try:
                 self._read(cap, wanted, tracker)
             finally:
                 cap.release()
                 self.face = self.frame = self.uv = self.sample = None
+                self.recent.clear()
                 self.fps = 0.0
             self._stop.wait(0.1 if self.paused else 1.0)
 
@@ -91,6 +99,7 @@ class Engine:
                 self.error = ("영상이 검습니다. 웹캠 덮개나 노트북 덮개가 닫혀 있는지 확인하세요." if img.mean() < 4
                               else "얼굴이 보이지 않습니다. 조명과 카메라 방향을 확인하세요.")
                 self.uv = self.sample = None
+                self.recent.clear()
                 continue
             self.error = ""
             target, collect = self.collect_target, self.collect
@@ -103,6 +112,7 @@ class Engine:
             uv = m.apply(face)
             if uv:  # 눈을 감은 동안은 직전 값을 유지
                 self.uv = tuple(map(float, gaze_filter(uv, dt)))
+                self.recent.append((*uv, face.yaw, face.pitch))
             yaw, pitch = head_filter((face.yaw - m.yaw0, face.pitch - m.pitch0), dt)
             u, v = self.uv or (0.0, 0.0)
             self.sample = Sample(u, v, float(yaw), float(pitch))
@@ -152,9 +162,11 @@ class Engine:
                     self.log(type(e), e, e.__traceback__)
 
     def recenter(self):
-        face = self.face
-        if self.map and face:
-            self.map.recenter(face)
+        """최근 0.5초의 가운데 값을 쓴다. 한 장만 쓰면 눈을 깜박이거나 떨린 순간이 그대로 저장된다."""
+        recent = list(self.recent)
+        if self.map and len(recent) >= 5:
+            self.map.recenter(*np.median(recent, 0))
+            self.recent.clear()
             self.s.calibration = self.map.to_dict()
 
     def close(self):

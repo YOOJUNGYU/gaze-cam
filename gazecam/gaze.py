@@ -35,12 +35,10 @@ class GazeMap:
         u, v = _expand((face.features() - self.mean) / self.scale) @ self.weights + self.bias
         return float(np.clip(u, -1.5, 1.5)), float(np.clip(v, -1.5, 1.5))
 
-    def recenter(self, face):
-        """지금 보는 곳과 머리 방향을 정면으로 삼는다."""
-        uv = self.apply(face)
-        if uv:
-            self.bias = self.bias - np.array(uv)
-        self.yaw0, self.pitch0 = face.yaw, face.pitch
+    def recenter(self, u, v, yaw, pitch):
+        """이 시선과 머리 방향을 정면으로 삼는다."""
+        self.bias = self.bias - (u, v)
+        self.yaw0, self.pitch0 = float(yaw), float(pitch)
 
     def to_dict(self):
         return {k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in vars(self).items()}

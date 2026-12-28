@@ -32,7 +32,7 @@ user32 = ctypes.windll.user32
 
 
 class Hotkeys(threading.Thread):
-    """게임 중에도 듣는 전역 단축키. F1~F12만."""
+    """게임 중에도 듣는 전역 단축키. F1~F12와 Ctrl+F1~F12."""
 
     def __init__(self, names, callback):
         super().__init__(daemon=True)
@@ -44,7 +44,7 @@ class Hotkeys(threading.Thread):
     def run(self):
         self._id = ctypes.windll.kernel32.GetCurrentThreadId()
         for i, name in enumerate(self.names):
-            if not user32.RegisterHotKey(None, i + 1, 0x4000, 0x6F + int(name[1:])):
+            if not user32.RegisterHotKey(None, i + 1, 0x4000 | 2 * name.startswith("Ctrl+"), 0x6F + int(name.split("F")[1])):
                 self.failed.append(name)
         self.ready.set()
         msg = wintypes.MSG()
@@ -157,7 +157,7 @@ OUTPUT_HELP = {
     "trackir": "헤드 트래킹(TrackIR)을 지원하는 게임에 씁니다. 유로트럭 2, 아세토 코르사 컴페티치오네 등입니다.\n"
                "GazeCam을 켠 뒤 게임을 켜고, 게임 설정에 TrackIR 항목이 있으면 켭니다. 컴페티치오네는 1번 조종석 시점에서만 됩니다.\n"
                "연결되면 위의 '추적 중' 아래에 게임 이름이나 번호가 나옵니다.",
-    "mouse": "헤드 트래킹은 없지만 마우스로 둘러볼 수 있는 게임에 씁니다. 아세토 코르사 에보도 이 방식입니다.\n게임 창이 앞에 있을 때만 마우스를 움직입니다. "
+    "mouse": "헤드 트래킹은 없지만 마우스로 둘러볼 수 있는 게임에 씁니다. 가운데가 조금씩 어긋날 수 있으니 TrackIR이 되는 게임에는 쓰지 마세요.\n게임 창이 앞에 있을 때만 마우스를 움직입니다. "
              "게임에서 단추를 누른 채 둘러본다면 '함께 누를 단추'를 고르세요.",
     "keys": "'왼쪽 보기', '오른쪽 보기' 키만 있는 게임에 씁니다. 화면 끝을 보면 키를 누르고, 반대쪽 끝을 보면 뗍니다.\n"
             "아래 키를 게임의 키 설정과 똑같이 맞추세요.",
@@ -191,6 +191,8 @@ class App:
         self.playing = bool(on.value)
         outputs.register(ASSETS / "trackir")
         self.engine = Engine(self.s, ASSETS, log_error)
+        self.guide = None  # 안내 탭에서 고른 게임
+        self.problem = ""  # 지금 게임에 이 연동 방식이 듣지 않는 까닭
         self.game, self.saved = None, None  # 실행 중인 게임 (번호, 실행 파일 이름)
         self.dot = GazeDot(root, px(150))
         self.build()
@@ -278,9 +280,9 @@ class App:
         self.detail.place(x=0, y=px(182), width=px(308), height=px(36))
         self.toggle_btn = Button(f, "추적 시작", self.toggle, w=308, h=42, icon="\ue768", primary=True, bg=PAPER, size=15)
         self.toggle_btn.place(x=0, y=px(222))
-        Button(f, "시선 보정", self.calibrate, w=149, h=34, icon="\ue81d", bg=PAPER).place(x=0, y=px(271))
-        self.center_btn = Button(f, "", self.recenter, w=149, h=34, icon="\ue7c9", bg=PAPER)
-        self.center_btn.place(x=px(159), y=px(271))
+        Button(f, "시선 보정", self.calibrate, w=112, h=34, icon="\ue81d", bg=PAPER).place(x=0, y=px(271))
+        self.center_btn = Button(f, "", self.recenter, w=186, h=34, icon="\ue7c9", bg=PAPER)
+        self.center_btn.place(x=px(122), y=px(271))
         tk.Label(f, text="보는 곳을 화면에 표시", font=font(13), bg=PAPER, fg=INK).place(x=0, y=px(315))
         self.gaze_toggle = Toggle(f, self.s.show_gaze, lambda v: self.change("show_gaze", v), bg=PAPER)
         self.gaze_toggle.place(x=px(232), y=px(314))
@@ -290,7 +292,8 @@ class App:
         bar = tk.Frame(self.main, bg=PAPER)
         bar.place(x=0, y=px(356), width=px(964), height=px(40))
         for i, (key, icon, text) in enumerate((("gaze", "\ue7b3", "시선"), ("head", "\ue77b", "머리"),
-                                               ("game", "\ue7fc", "게임 연동"), ("fine", "\ue9e9", "세부 조정"),
+                                               ("game", "\ue7fc", "게임 연동"),
+                                               ("guide", "\ue897", "게임별 안내"), ("fine", "\ue9e9", "세부 조정"),
                                                ("app", "\ue713", "프로그램"))):
             t = Base(bar, px(124), px(40), PAPER)
             t.draw = lambda t=t, k=key, i=icon, x=text: self.paint_tab(t, k, i, x)
@@ -344,13 +347,12 @@ class App:
             Button(f, "게임 추가", self.add_game, w=110, h=32, icon="\ue710", size=12).pack(side="left", padx=px(14))
             Toggle(f, self.s.auto_game, lambda v: self.change("auto_game", v)).pack(side="left")
             return f
+        self.field("\ue7fc", "연동 방식", "게임이 지원하는 방식을 직접 고르세요. 바꾸기 전까지 모든 게임에 이 방식을 씁니다.",
+                   lambda p: self.combo(p, "output", settings.OUTPUTS, after=lambda: self.open_page("game")), h=50)
         self.field("\ue945", "게임을 켜면 자동으로 시작", "게임을 끄면 추적도 멈춥니다. 목록에 없는 게임은 켜 둔 채 [게임 추가]를 누르세요.",
                    auto, h=50)
-        self.field("\ue7fc", "연동 방식", f"지금 {self.game_name()}에 쓰는 방식입니다. 바꾸면 이 게임에만 기억합니다." if self.game
-                   else "게임이 지원하는 방식을 고르세요. 대부분 '자동'이면 됩니다.",
-                   lambda p: self.combo(p, "output", settings.OUTPUTS, after=lambda: self.open_page("game")), h=50)
         out = self.s.output
-        self.note("\ue946", OUTPUT_HELP[out], 74)
+        self.note("\ue7ba" if self.problem else "\ue946", self.problem or OUTPUT_HELP[out], 74)
         keys = {k: k for k in outputs.KEYS}
         if out == "mouse":
             self.field("\ue962", "함께 누를 단추", "시점이 돌아가 있는 동안 누르고 있습니다.",
@@ -364,6 +366,32 @@ class App:
             self.field("\ue968", "주소", "받는 PC의 IP입니다. 같은 공유기 안만 됩니다.", lambda p: self.entry(p, "udp_host", str))
             self.field("\ue968", "포트", "받는 프로그램과 같은 숫자를 쓰세요.", lambda p: self.entry(p, "udp_port", int))
 
+    def page_guide(self):
+        """게임마다 권하는 연동 방식과 게임 안에서 할 일. 방식은 단추를 눌러야만 바뀐다."""
+        exe = self.guide = self.guide or (self.game[1] if self.game and self.game[1] in games.GUIDE else next(iter(games.GUIDE)))
+        out, steps, tip = games.GUIDE[exe]
+        names = [games.KNOWN[g] for g in games.GUIDE]
+
+        def pick(p):
+            cb = ttk.Combobox(p, values=names, state="readonly", width=26, font=font(13))
+            cb.set(games.KNOWN[exe])
+
+            def picked(_):
+                self.guide = list(games.GUIDE)[cb.current()]
+                self.root.after_idle(lambda: self.open_page("guide"))
+            cb.bind("<<ComboboxSelected>>", picked)
+            cb.bind("<MouseWheel>", lambda _: "break")
+            return cb
+
+        def use(p):
+            if self.s.output == out:
+                return tk.Label(p, text="지금 쓰는 방식입니다", font=font(13, True), bg=CARD, fg=GREEN)
+            return Button(p, "이 방식 쓰기", lambda: (self.change("output", out), self.open_page("guide")), w=130, h=32, primary=True, size=12)
+        self.field("\ue7fc", "게임", "할 게임을 고르면 설정 방법이 나옵니다.", pick, h=50)
+        self.field("\ue945", f"연동 방식: {settings.OUTPUTS[out]}", "이 게임에 권하는 방식입니다. 단추를 누르기 전에는 바뀌지 않습니다.", use, h=50)
+        lines = ["GazeCam을 켜 둔 채 게임을 실행합니다.", *steps, f"운전 중 정면을 보며 {self.s.hotkey_center}을 눌러 가운데를 맞춥니다."]
+        self.note("\ue946", "\n".join(f"{i}. {x}" for i, x in enumerate(lines, 1)) + (f"\n\n{tip}" if tip else ""), 176)
+
     def page_fine(self):
         self.row("deadzone", 0, 0.6, ("좁게", "넓게"), "{:.0%}")
         self.row("max_angle", 10, 180, ("조금", "많이"), "{:.0f}도")
@@ -374,8 +402,8 @@ class App:
 
     def page_app(self):
         self.field("\ue722", "웹캠", "노트북 내장과 USB 웹캠을 모두 쓸 수 있습니다.", self.camera_combo, h=50)
-        fkeys = {f"F{i}": f"F{i}" for i in range(1, 13)}
-        self.field("\ue765", "추적 켜기/끄기 단축키", "게임 중에도 쓸 수 있습니다.", lambda p: self.combo(p, "hotkey_toggle", fkeys),
+        fkeys = {k: k for k in [f"Ctrl+F{i}" for i in range(1, 13)] + [f"F{i}" for i in range(1, 13)]}
+        self.field("\ue765", "추적 켜기/끄기 단축키", "게임 중에도 쓸 수 있습니다. 게임이 쓰는 키와 겹치지 않게 고르세요.", lambda p: self.combo(p, "hotkey_toggle", fkeys),
                    h=50)
         self.field("\ue765", "정면 맞추기 단축키", "카메라가 치우칠 때 정면을 보며 누르세요.",
                    lambda p: self.combo(p, "hotkey_center", fkeys), h=50)
@@ -518,9 +546,8 @@ class App:
     # ---- 동작 ----
     def change(self, name, value):
         setattr(self.s, name, value)
-        if name in settings.PER_GAME:
-            if self.game:
-                self.remember(self.game[1])
+        if name in ("output", "mouse_ratio", "mouse_button", "key_left", "key_right", "udp_host", "udp_port"):
+            self.check_game()
             if self.engine.tracking:
                 self.engine.start()
         if name.startswith("hotkey"):
@@ -537,8 +564,8 @@ class App:
             self.engine.output_error = f"설정을 저장하지 못했습니다: {e}"
 
     def reset(self):
-        if messagebox.askyesno("GazeCam", "보정을 뺀 모든 설정을 처음 값으로 되돌릴까요?"):
-            fresh = settings.Settings(calibration=self.s.calibration, tray_told=True)
+        if messagebox.askyesno("GazeCam", "보정과 웹캠, 추가한 게임을 뺀 모든 설정을 처음 값으로 되돌릴까요?"):
+            fresh = settings.Settings(calibration=self.s.calibration, camera=self.s.camera, games=self.s.games, tray_told=True)
             self.engine.stop()
             for k, v in vars(fresh).items():
                 setattr(self.s, k, v)
@@ -565,42 +592,46 @@ class App:
     def game_name(self):
         return games.KNOWN.get(self.game[1], self.game[1])
 
-    def remember(self, exe):
-        self.s.games[exe] = {k: getattr(self.s, k) for k in settings.PER_GAME}
+    def advice(self):
+        now, best = self.s.output, games.GUIDE.get(self.game[1], (self.s.output,))[0]
+        return self.problem or f"추적을 시작했습니다. 연동 방식: {settings.OUTPUTS[now]}" + (
+            f"\n이 게임에는 '{settings.OUTPUTS[best]}'을 권합니다. '게임별 안내' 탭을 보세요." if best != now else "")
+
+    def check_game(self):
+        old, self.problem = self.problem, games.problem(self.game[1], self.game[0], self.s.output) if self.game else ""
+        if self.problem != old and self.page == "game":
+            self.root.after_idle(lambda: self.page == "game" and self.open_page("game"))
 
     def add_game(self):
         menu = tk.Menu(self.root, tearoff=0, font=font(13))
         for exe in games.windowed():
-            menu.add_command(label=exe, command=lambda e=exe: (self.remember(e), self.save(), self.watch_game()))
+            menu.add_command(label=exe, command=lambda e=exe: (self.s.games.append(e), self.save(), self.watch_game()))
         if menu.index("end") is None:
             menu.add_command(label="창이 열린 프로그램이 없습니다", state="disabled")
         menu.tk_popup(*self.root.winfo_pointerxy())
 
     def watch_game(self):
         running = games.processes()
+        if not running:  # 목록을 못 읽은 것이지 게임이 꺼진 것이 아니다
+            return
         if self.game:
             if running.get(self.game[0]) == self.game[1]:
                 return
             self.game = self.engine.game_pid = None
+            self.check_game()
             if self.s.auto_game:
                 self.engine.stop()
         else:
-            self.game = games.find(running, games.KNOWN.keys() | self.s.games.keys())
+            self.game = games.find(running, games.KNOWN.keys() | set(self.s.games))
             if not self.game:
                 return
             self.engine.game_pid = self.game[0]
-            for k, v in (self.s.games.get(self.game[1]) or {"output": games.FIRST.get(self.game[1], "trackir")}).items():
-                if k in settings.PER_GAME:
-                    settings.assign(self.s, k, v)
-            if self.engine.tracking:
-                self.engine.start()
-            elif self.s.auto_game and not self.calibrating:
+            self.check_game()
+            if self.s.auto_game and not self.engine.tracking and not self.calibrating:
                 self.engine.start()
                 ok = self.engine.tracking
-                self.tray.notify(f"{self.game_name()} 감지", f"추적을 시작했습니다. {self.s.hotkey_toggle}로 끌 수 있습니다." if ok
+                self.tray.notify(f"{self.game_name()} 감지", self.advice() if ok
                                  else self.engine.output_error)
-        if self.page == "game":
-            self.open_page("game")
 
     def recenter(self):
         self.engine.recenter()
@@ -729,7 +760,8 @@ class App:
         elif e.map is None:
             state, color, text = "시선 보정이 필요합니다", AMBER, "[시선 보정]을 누르고 화면의 점을 따라 보세요. 약 30초 걸립니다."
         elif on:
-            state, color, text = "추적 중", GREEN, e.output.status if e.output else ""
+            state, color, text = "추적 중", AMBER if self.problem else GREEN, (
+                "이 연동 방식은 지금 게임에 듣지 않습니다. '게임 연동' 탭을 보세요." if self.problem else e.output.status if e.output else "")
         else:
             state, color, text = "준비됨", LAMP, f"초당 {e.fps:.0f}장으로 눈을 보고 있습니다."
         self.state.config(text=state)

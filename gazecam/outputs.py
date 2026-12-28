@@ -84,6 +84,10 @@ def unregister(saved=None):
 
 class TrackIR:
     def __init__(self, asset_dir):
+        missing = [n for n in ("NPClient.dll", "NPClient64.dll", "freetrackclient.dll", "freetrackclient64.dll")
+                   if not (Path(asset_dir) / n).exists()]
+        if missing:
+            raise OSError(f"{', '.join(missing)} 파일이 없습니다. 백신이 지웠는지 확인하고 다시 설치하세요.")
         self._games = load_games(Path(asset_dir) / "games.csv")
         self._map = mmap.mmap(-1, ctypes.sizeof(_Shared), tagname="FT_SharedMem")
         self._m = _Shared.from_buffer(self._map)
@@ -110,7 +114,7 @@ class TrackIR:
             self.status = f"연결됨: {name}"
         else:
             if not gid and time.monotonic() - self._since > 40:
-                self.status = "게임이 연결하지 않았습니다. 켜 두었는데 안 움직이면 연동 방식을 '마우스 시점'으로 바꾸세요."
+                self.status = "게임이 연결하지 않았습니다. 게임을 다시 켜도 같으면 '게임 연동' 탭에서 다른 방식을 고르세요."
             m.DataID = (m.DataID + 1) & 0x1FFFFFFF
 
     def close(self):
