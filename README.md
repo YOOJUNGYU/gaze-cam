@@ -43,7 +43,7 @@
 
 | 게임 | 연동 방식 | 게임 안에서 할 일 |
 |---|---|---|
-| 유로트럭 2, 아메리칸 트럭 | TrackIR/FreeTrack | 'Eye Tracking HW'는 끕니다. 안 움직이면 게임을 끄고 `문서\Euro Truck Simulator 2\config.cfg`(아메리칸 트럭은 `문서\American Truck Simulator\config.cfg`)에서 `uset g_trackir "1"`로 바꿉니다 |
+| 유로트럭 2, 아메리칸 트럭 | TrackIR/FreeTrack | 'Eye Tracking HW'는 끕니다('감지된 하드웨어 없음'은 다른 장비용 문구). 안 움직이면 게임을 끄고 `문서\Euro Truck Simulator 2\config.cfg`(아메리칸 트럭은 `문서\American Truck Simulator\config.cfg`)에서 `uset g_trackir "1"`로 바꿉니다. 그래도 안 움직이면 키 설정에서 헤드 트래킹 켜기/끄기 키를 지정해 한 번 누릅니다 |
 | WRC 10 | 좌우 보기 키 | Key bindings → View의 Look left, Look right를 GazeCam의 두 키와 똑같이 지정합니다. TrackIR 지원 게임 목록에 없어 부드럽게 따라 돌지는 않습니다 |
 | 아세토 코르사 에보 | 좌우 보기 키 | 왼쪽/오른쪽 보기 키를 GazeCam과 똑같이 지정합니다. 되는 방식을 아직 확인하지 못했습니다. TrackIR 탭은 실제로 동작하지 않는다는 보고가 있습니다 |
 | 아세토 코르사, 컴페티치오네 | TrackIR/FreeTrack | 설정은 그대로 두고 조종석 시점을 씁니다 |

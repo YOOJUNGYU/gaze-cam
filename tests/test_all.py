@@ -4,6 +4,7 @@ import io
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -159,10 +160,31 @@ def test_feedback():
     assert run(0, 0.1) == 0 and run(-0.9, 0.3) == -1
 
 
+def test_trackir_key():
+    """유로트럭 2의 키로 게임이 하듯 암호를 풀어 각도를 읽는다. 키는 opentrack csv.cpp의 바이트 순서로 적은 값이다."""
+    key = bytes.fromhex("8BFF4B1B6629A33E")
+    out = outputs.TrackIR(ROOT / "assets/trackir")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:  # DLL은 키를 한 번만 읽으므로 새 사본을 쓴다
+        dll = ctypes.WinDLL(shutil.copy(ROOT / "assets/trackir/NPClient64.dll", Path(d) / "np_key.dll"))
+        dll.NP_RegisterProgramProfileID(ctypes.c_ushort(13602))
+        out.send(45, 0)
+        out.send(45, 0)
+        buf = (ctypes.c_ubyte * 68)()
+        assert dll.NP_GetData(buf) == 0
+        var = 0x88
+        for i, n in enumerate(range(67, -1, -1)):
+            buf[n] ^= key[i % 8] ^ var
+            var = (var + n + buf[n]) & 0xFF
+        yaw = np.frombuffer(buf, np.float32)[4]
+        out._m.GameID = 0  # 다음 시험에 남지 않게 한다
+        out.close()
+        assert abs(yaw + 16383 / 4) < 2, f"게임이 각도를 풀지 못함: {yaw}"
+
+
 def test_trackir():
     assert ctypes.sizeof(outputs._Shared) == 108 and outputs._Shared.GameID.offset == 92
     out = outputs.TrackIR(ROOT / "assets/trackir")
-    assert len(out._games) > 500 and out._games[8140][1] == bytes.fromhex("E4E8A3BB50E15182")
+    assert len(out._games) > 500 and out._games[8140][1] == bytes.fromhex("BBA3E8E48251E150")
     dll = ctypes.WinDLL(str(ROOT / "assets/trackir/NPClient64.dll"))
 
     class Data(ctypes.Structure):
@@ -181,7 +203,7 @@ def test_trackir():
     assert ft.FTGetData(buf) and abs(np.frombuffer(buf, np.float32)[3] - math.radians(30)) < 1e-4
     out._m.GameID = 8140
     out.send(1, 0)
-    assert "Competizione" in out.status and bytes(out._m.Table)[0] == 0xE4 and out._m.GameID2 == 8140
+    assert "Competizione" in out.status and bytes(out._m.Table)[0] == 0xBB and out._m.GameID2 == 8140
     out._m.GameID = 999999
     out.send(1, 0)
     assert "999999" in out.status and not any(out._m.Table)

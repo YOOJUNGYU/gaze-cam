@@ -38,7 +38,9 @@ def load_games(path):
     with open(path, encoding="latin-1", newline="") as f:
         for row in csv.reader(f, delimiter=";"):
             if len(row) == 8 and row[6].strip().isdigit() and len(row[7].strip()) == 22:
-                games[int(row[6])] = (row[1], bytes.fromhex(row[7].strip()[4:20]))
+                key = bytes.fromhex(row[7].strip()[4:20])
+                # opentrack csv.cpp와 같이 4바이트씩 뒤집는다. 순서가 틀리면 게임이 연결만 되고 각도를 풀지 못한다
+                games[int(row[6])] = (row[1], key[3::-1] + key[:3:-1])
     return games
 
 

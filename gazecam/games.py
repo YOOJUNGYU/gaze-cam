@@ -25,11 +25,13 @@ _NONE = "게임 안에서 바꿀 설정은 없습니다."
 _KEYS = "GazeCam '게임 연동' 탭의 두 키와 똑같이 맞춥니다(처음 값은 숫자패드 4와 6). 왼쪽과 오른쪽 모두 지정합니다."
 # 실행 파일 이름 -> (권하는 연동 방식, 게임 안에서 할 일, 알아 둘 점). 화면의 '게임별 안내'에 나온다.
 GUIDE = {
-    "eurotrucks2.exe": ("trackir", ["게임 설정의 'Eye Tracking HW'는 끕니다. 켜면 GazeCam 신호가 막힙니다.",
-                                    "안 움직이면 게임을 끄고 문서\\Euro Truck Simulator 2\\config.cfg에서 g_trackir를 \"1\"로 바꿉니다."],
+    "eurotrucks2.exe": ("trackir", ["게임 설정의 'Eye Tracking HW'는 끕니다. '감지된 하드웨어 없음'은 다른 장비용 문구라 그대로 두면 됩니다.",
+                                    "안 움직이면 게임을 끄고 문서\\Euro Truck Simulator 2\\config.cfg에서 g_trackir를 \"1\"로 바꿉니다.",
+                                    "그래도 안 움직이면 게임의 키 설정에서 헤드 트래킹 켜기/끄기에 키를 지정하고, 운전석에서 한 번 누릅니다."],
                         "운전석 시점에서 씁니다. GazeCam이 연결되면 '추적 중' 아래에 Euro Truck Simulator가 나옵니다."),
-    "amtrucks.exe": ("trackir", ["게임 설정의 'Eye Tracking HW'는 끕니다. 켜면 GazeCam 신호가 막힙니다.",
-                                 "안 움직이면 게임을 끄고 문서\\American Truck Simulator\\config.cfg에서 g_trackir를 \"1\"로 바꿉니다."],
+    "amtrucks.exe": ("trackir", ["게임 설정의 'Eye Tracking HW'는 끕니다. '감지된 하드웨어 없음'은 다른 장비용 문구라 그대로 두면 됩니다.",
+                                 "안 움직이면 게임을 끄고 문서\\American Truck Simulator\\config.cfg에서 g_trackir를 \"1\"로 바꿉니다.",
+                                 "그래도 안 움직이면 게임의 키 설정에서 헤드 트래킹 켜기/끄기에 키를 지정하고, 운전석에서 한 번 누릅니다."],
                      "운전석 시점에서 씁니다."),
     "wrc10.exe": ("keys", ["게임의 조작 설정에서 Key bindings 탭을 열고, 지금 쓰는 프리셋(휠, 패드, 키보드)을 고릅니다.",
                            "View 묶음의 Look left와 Look right에 키를 지정합니다. " + _KEYS],
