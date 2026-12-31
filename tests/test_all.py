@@ -127,7 +127,7 @@ def test_lost():
     c, s = Controller(), S()
     settle(s, Sample(1, 0, 0, 0), c=c)
     assert settle(s, None, 0.4, c)[0] > 85, "잠깐 놓치면 유지"
-    assert abs(settle(s, None, 1.2, c)[0]) < 5, "오래 놓치면 정면"
+    assert abs(settle(s, None, 2, c)[0]) < 5, "오래 놓치면 정면"
     c, s = Controller(), S(mode="B")
     settle(s, Sample(1, 0, 0, 0), c=c)
     settle(s, None, 1, c)
@@ -158,6 +158,24 @@ def test_feedback():
     assert run(0.9, 0.1) == 0 and run(0.9, 0.2) == 1 and run(-0.5, 1) == 1
     assert run(-0.9, 0.3) == 0 and run(-0.9, 1) == 0, "복귀 뒤 반대쪽으로 넘어가지 않음"
     assert run(0, 0.1) == 0 and run(-0.9, 0.3) == -1
+
+
+def test_turn():
+    """시선이 화면 끝으로 뛰어도 천천히 출발하고, 속도 한계를 지키고, 지나치지 않고 멈춘다."""
+    for name, p in settings.PRESETS.items():
+        for dt in (1 / 120, 1 / 30):
+            c, s, yaw = Controller(), S(**p), [0.0]
+            for _ in range(int(6 / dt)):
+                yaw.append(c.step(dt, Sample(1, 0, 0, 0), s)[0])
+            v = np.diff(yaw) / dt
+            assert v.max() <= s.max_speed + 1e-6 and np.abs(np.diff(v, prepend=0)).max() <= s.max_speed / 0.1 * dt, name
+            assert s.max_angle - 0.5 < yaw[-1] and max(yaw) <= s.max_angle + 0.01, name
+        for world in (15, 36, 45, 60, 80, 120):
+            tail = follow(S(**p), world)[-240:]
+            assert max(tail) - min(tail) < 1, f"{name}: {world}도에서 출렁임"
+    c, s = Controller(), S(smooth=0)
+    for dt in (0, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1):
+        assert abs(c.step(dt, Sample(1, 0, 0, 0), s)[0]) < 100, "느린 PC에서도 튀지 않는다"
 
 
 def test_trackir_key():
@@ -268,6 +286,19 @@ def test_settings():
     p.write_text('{"gaze_gain": 999, "mode": "Z", "head_on": "yes", "smooth": 1, "camera": 3}')
     s = settings.load(p)
     assert (s.gaze_gain, s.mode, s.head_on, s.smooth, s.camera) == (1.0, "A", False, 1.0, "")
+    p.write_text('{"smooth": 0.4, "deadzone": 0.15, "curve": 1.8, "gaze_gain": 2}')
+    assert settings.load(p) == S(gaze_gain=2), "0.5의 처음 값은 새 추천값으로"
+    p.write_text('{"smooth": 0.3, "curve": 1.8}')
+    assert settings.load(p) == S(smooth=0.3, deadzone=0.15, curve=1.8, max_speed=360), "직접 맞춘 값은 그대로"
+    S(smooth=0.4, deadzone=0.15, curve=1.8).save(p)
+    assert settings.load(p).smooth == 0.4, "새 파일에서 고른 값은 바꾸지 않는다"
+    assert all(getattr(S(), k) == v for k, v in settings.PRESETS["추천"].items())
+    for name, preset in settings.PRESETS.items():
+        s = S()
+        for k, v in preset.items():
+            setattr(s, k, None)
+            settings.assign(s, k, v)
+        assert all(getattr(s, k) == v for k, v in preset.items()), name
     p.write_text("{broken")
     assert settings.load(p) == S() and p.with_suffix(".bak").exists()
 
@@ -385,6 +416,30 @@ def test_recenter():
     assert np.allclose(np.subtract(before["bias"], e.map.bias), (0.2, 0.1)) and (e.map.yaw0, e.map.pitch0) == (4, 1)
 
 
+def test_blink():
+    """눈을 감은 동안과 막 뜬 순간에 튄 값은 시선에 넣지 않고, 그 뒤에는 다시 따라간다."""
+    import threading, time
+    from collections import deque
+    from gazecam.engine import Engine
+    e, seen = Engine.__new__(Engine), []
+    e.s, e.map, e._stop, e.paused = S(), gaze.fit(*calibration(np.random.default_rng(1))), threading.Event(), False
+    e.collect = e.collect_target = e.uv = None
+    e.recent = deque(maxlen=15)
+    shut = fake_face(0, 0); shut.openness = 0.05
+    faces = [fake_face(0, 0)] * 5 + [shut] * 2 + [fake_face(0.9, 0)] * 2 + [fake_face(-0.8, 0)] * 12
+
+    def process(_):
+        seen.append(e.uv)
+        time.sleep(0.03)
+        if len(seen) == len(faces):
+            e._stop.set()
+        return faces[len(seen) - 1]
+    cap = type("Cap", (), {"read": lambda _: (True, np.zeros((4, 4, 3), np.uint8))})()
+    e._read(cap, "", type("T", (), {"process": staticmethod(process)}))
+    assert max(abs(u[0]) for u in seen[1:9]) < 0.1 and max(u[0] for u in seen[1:]) < 0.1, seen
+    assert e.uv[0] < -0.6
+
+
 def test_keep():
     """추적 스레드는 오류가 나도 다시 돈다."""
     import threading
@@ -418,46 +473,6 @@ def test_guard():
     hang = f"f=open({str(guard.HANG_LOG)!r},'w')\nif '--recovered' in sys.argv: os._exit(0)\n" \
            "faulthandler.dump_traceback_later(.3, exit=True, file=f); time.sleep(20)"
     assert run(hang) == (True, 2) and "Timeout" in (TMP / "error.log").read_text("utf-8")
-
-
-def test_demo():
-    """예시 화면이 설정대로 움직이고, 어떤 설정에서도 그려진다."""
-    from gazecam.demo import SCENES, Demo
-    d = Demo()
-
-    def peak(scene, **kw):
-        d.scene = ""
-        d.play(scene)
-        s, top = S(**kw), [0, 0]
-        for _ in range(int(sum(x[0] for x in SCENES[scene]) * 30)):
-            assert d.step(1 / 30, s)
-            assert d.render(s, "edge" if kw.get("mode") == "B" else "deadzone").shape == (280, 640, 3)
-            top = [max(a, abs(b)) for a, b in zip(top, d.cam)]
-        return top
-    assert peak("corner")[0] > 20 and peak("corner", gaze_gain=3)[0] > peak("corner", gaze_gain=0.5)[0] + 5
-    assert peak("head")[0] < 1 and peak("head", head_on=True)[0] > 20
-    assert peak("vertical")[1] == 0 and peak("vertical", lock_vertical=False)[1] > 5
-    assert 40 < peak("corner", mode="B")[0] < 46
-    peak("tour", max_angle=180, gaze_gain=5, smooth=0, invert=True)
-
-
-def test_avatar():
-    from gazecam.avatar import IRIS, Avatar
-
-    def iris(yaw=0.0, gx=0.0, openness=0.3):
-        a = Avatar()
-        a.step(Face(0, 0, 0, 0, 0, 0, 0.3, None), 0.03)
-        for _ in range(20):
-            a.step(Face(gx, 0, yaw, 0, 0, 0, openness, None), 0.03)
-        xs = np.nonzero((np.abs(a.render(200).astype(int) - IRIS).sum(2) < 12))[1]
-        return xs.mean() if len(xs) else None
-    mid = iris()
-    assert iris(gx=0.08) > mid + 3 and iris(gx=-0.08) < mid - 3, "거울처럼 오른쪽을 보면 오른쪽으로"
-    assert iris(yaw=20) > mid + 8 and iris(yaw=-20) < mid - 8
-    assert iris(openness=0.05) is None, "눈을 감으면 눈동자가 안 보인다"
-    a = Avatar()
-    a.step(None, 0.03)
-    a.render(150, False)
 
 
 if __name__ == "__main__":

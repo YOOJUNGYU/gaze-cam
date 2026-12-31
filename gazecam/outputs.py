@@ -118,7 +118,7 @@ class TrackIR:
             self.status = f"연결됨: {name}" if gid else "게임 연결 대기 중"
         else:
             if not gid and time.monotonic() - self._since > 40:
-                self.status = "게임이 연결하지 않았습니다. 게임을 다시 켜도 같으면 '게임 연동' 탭에서 다른 방식을 고르세요."
+                self.status = "게임이 연결하지 않았습니다. 게임을 다시 켜도 같으면 '연동 방식'에서 다른 것을 고르세요."
             m.DataID = (m.DataID + 1) & 0x1FFFFFFF
 
     def forget(self):

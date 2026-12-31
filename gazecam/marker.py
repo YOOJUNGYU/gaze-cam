@@ -58,16 +58,6 @@ class Blob:
         return cv2.resize(img, (self.size, self.size), interpolation=cv2.INTER_CUBIC).clip(0, 255).astype(np.uint8)
 
 
-def paste(img, sprite, x, y):
-    """BGR 그림 위에 (x, y)를 중심으로 얹는다."""
-    n, h, w = sprite.shape[0], *img.shape[:2]
-    x0, y0 = int(round(x - n / 2)), int(round(y - n / 2))
-    a, b, c, d = max(x0, 0), max(y0, 0), min(x0 + n, w), min(y0 + n, h)
-    if a < c and b < d:
-        s = sprite[b - y0:d - y0, a - x0:c - x0]
-        img[b:d, a:c] = (img[b:d, a:c] * (1 - s[..., 3:] / 255) + s[..., :3]).clip(0, 255).astype(np.uint8)
-
-
 class _BLEND(ctypes.Structure):
     _fields_ = [(n, ctypes.c_ubyte) for n in ("op", "flags", "alpha", "format")]
 

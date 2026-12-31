@@ -15,10 +15,19 @@ OUTPUTS = {
 }
 BUTTONS = {"": "누르지 않음", "right": "오른쪽 단추", "middle": "가운데 단추"}
 RANGES = {
-    "gaze_gain": (0.2, 5), "head_gain": (0.2, 5), "smooth": (0, 1),
+    "gaze_gain": (0.2, 5), "head_gain": (0.2, 5), "smooth": (0, 1), "max_speed": (30, 360),
     "deadzone": (0, 0.6), "max_angle": (10, 180), "curve": (0.5, 4), "step_angle": (10, 120),
     "mouse_ratio": (0.5, 60), "udp_port": (1, 65535),
 }
+# 추천 설정: 이름 -> 한 번에 맞추는 값
+PRESETS = {name: dict(zip(("smooth", "max_speed", "gaze_gain", "deadzone", "max_angle", "curve"), values)) for name, values in {
+    "가장 부드럽게": (0.8, 60.0, 1.0, 0.25, 70.0, 1.5),
+    "부드럽게": (0.72, 75.0, 1.0, 0.2, 80.0, 1.5),
+    "추천": (0.65, 90.0, 1.0, 0.2, 90.0, 1.5),
+    "조금 빠르게": (0.55, 120.0, 1.0, 0.2, 90.0, 1.5),
+    "빠르게": (0.45, 150.0, 1.0, 0.15, 90.0, 1.8),
+}.items()}
+_OLD = {"smooth": 0.4, "deadzone": 0.15, "curve": 1.8}  # 0.5 이하의 처음 값
 
 
 @dataclass
@@ -30,11 +39,12 @@ class Settings:
     head_on: bool = False
     head_gain: float = 2.0
     lock_vertical: bool = True
-    smooth: float = 0.4
+    smooth: float = 0.65
+    max_speed: float = 90.0  # 카메라가 도는 속도의 한계(초당 도)
     show_gaze: bool = False
-    deadzone: float = 0.15
+    deadzone: float = 0.2
     max_angle: float = 90.0
-    curve: float = 1.8
+    curve: float = 1.5
     step_angle: float = 45.0
     invert: bool = False
     mouse_ratio: float = 10.0
@@ -98,6 +108,15 @@ def load(path=None):
             s.games = [g for g in v if isinstance(g, str)] if isinstance(v, (list, dict)) else []
         else:
             assign(s, f.name, v)
+    if "max_speed" not in raw:  # 0.5 이하의 파일. 처음 값 그대로면 새 추천값으로, 직접 맞춘 값이면 움직임을 예전에 가깝게 둔다
+        if all(raw.get(k, v) == v for k, v in _OLD.items()):
+            for k in _OLD:
+                setattr(s, k, getattr(Settings(), k))
+        else:
+            for k, v in _OLD.items():
+                if k not in raw:
+                    setattr(s, k, v)
+            s.max_speed = 360.0
     if not isinstance(raw.get("games"), list):  # 0.4 이하의 파일. 게임 키와 겹치던 옛 기본 단축키만 바꾼다
         for name, old in (("hotkey_toggle", "F9"), ("hotkey_center", "F10")):
             if getattr(s, name) == old:

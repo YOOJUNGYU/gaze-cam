@@ -10,6 +10,8 @@ from .control import Controller, Sample
 from .gaze import GazeMap, OneEuro
 from .tracker import Tracker
 
+BLINK = 0.1  # 눈을 다시 뜬 뒤 기다리는 시간(초). 눈꺼풀이 눈동자를 가린 동안은 시선이 튄다
+
 
 class Engine:
     def __init__(self, settings, assets, log=lambda *a: None):
@@ -77,7 +79,7 @@ class Engine:
 
     def _read(self, cap, wanted, tracker):
         gaze_filter, head_filter, last, misses = OneEuro(), OneEuro(1.0, 0.05), time.perf_counter(), 0
-        period = 1 / 30
+        period, closed = 1 / 30, 0.0
         while not self._stop.is_set() and self.s.camera == wanted and not self.paused:
             asked = time.perf_counter()
             ok, img = cap.read()
@@ -110,7 +112,9 @@ class Engine:
                 self.uv = self.sample = None
                 continue
             uv = m.apply(face)
-            if uv:  # 눈을 감은 동안은 직전 값을 유지
+            if uv is None:
+                closed = now
+            elif now - closed > BLINK:  # 눈을 감은 동안과 막 뜬 동안은 직전 값을 유지
                 self.uv = tuple(map(float, gaze_filter(uv, dt)))
                 self.recent.append((*uv, face.yaw, face.pitch))
             yaw, pitch = head_filter((face.yaw - m.yaw0, face.pitch - m.pitch0), dt)
